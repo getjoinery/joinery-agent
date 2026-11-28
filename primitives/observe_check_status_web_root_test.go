@@ -29,7 +29,7 @@ func TestCheckStatusReportsTheWebRoot(t *testing.T) {
 // check_status names the site's domain, so the plane can fill a node record
 // made without a site address. A machine with no domain names none.
 func TestCheckStatusReportsTheSiteDomain(t *testing.T) {
-	result, err := runCheckStatus(context.Background(), &ExecEnv{WebRoot: t.TempDir(), SiteDomain: "copytest.example.com"}, Params{})
+	result, err := runCheckStatus(context.Background(), &ExecEnv{WebRoot: t.TempDir(), SiteDomain: func() string { return "copytest.example.com" }}, Params{})
 	if err != nil {
 		t.Fatal(err)
 	}

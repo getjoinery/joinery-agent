@@ -33,9 +33,11 @@ type ExecEnv struct {
 	SiteRoot string
 	// WebRoot is the public_html directory.
 	WebRoot string
-	// SiteDomain is the site's own domain from its config (webDir), as
-	// check_status reports it. Empty on a machine with no site.
-	SiteDomain string
+	// SiteDomain reads the site's own domain from its config (webDir) at the
+	// moment of asking, so a domain moved after the agent started
+	// (manage_domain.sh set) is what check_status reports. Nil, or "", on a
+	// machine with no site.
+	SiteDomain func() string
 	// ReleaseTrust reports the release keys the agent and the site trust and
 	// the authority over them, as check_status carries them
 	// (specs/release_key_rotation.md R6). The trusted set is the agent's own
@@ -423,4 +425,12 @@ func Execute(ctx context.Context, env *ExecEnv, policy *Policy, req Request) (ma
 		return nil, refusedf("primitive %q has no execution environment", p.Name)
 	}
 	return p.Run(ctx, env, params)
+}
+
+// siteDomain is the site's domain now, or "" where there is none.
+func (e *ExecEnv) siteDomain() string {
+	if e == nil || e.SiteDomain == nil {
+		return ""
+	}
+	return e.SiteDomain()
 }

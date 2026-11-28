@@ -54,8 +54,8 @@ func runCheckStatus(ctx context.Context, env *ExecEnv, _ Params) (map[string]int
 	// And its domain, so the plane can fill a node record made without a
 	// site address (a node that joined on its own). Under the key the
 	// management API's stats endpoint uses.
-	if env.SiteDomain != "" {
-		result["site_domain"] = env.SiteDomain
+	if d := env.siteDomain(); d != "" {
+		result["site_domain"] = d
 	}
 
 	target := env.WebRoot

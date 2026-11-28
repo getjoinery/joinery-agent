@@ -305,6 +305,21 @@ func parseGlobalvarsFrom(r io.Reader, path string) (map[string]string, error) {
 	return settings, nil
 }
 
+// currentSiteDomain is the site's domain as its config says it now. The
+// config is read again on every call, because a domain move rewrites webDir
+// while the agent runs; the value read at start answers only when the config
+// cannot be read at this moment. "" on a machine with no site.
+func currentSiteDomain(cfg *Config) string {
+	if cfg == nil || cfg.Siteless {
+		return ""
+	}
+	php, err := parseGlobalvars(joineryConfigPath())
+	if err != nil {
+		return cfg.SiteDomain
+	}
+	return siteDomainFromWebDir(php["webDir"])
+}
+
 // siteDomainFromWebDir reads webDir as the site reads it: the host, with any
 // scheme and trailing slash dropped. Whether it is a usable domain is the
 // plane's to judge; this only hands over what the config says.

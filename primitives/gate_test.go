@@ -797,7 +797,7 @@ func TestPrimitiveExecutionEnvIsExplicit(t *testing.T) {
 		// (specs/site_copy.md WP5).
 		"NodeID": true,
 
-		// The site's own domain, read from its own config at start. A fact
+		// The site's own domain, read from its own config when asked. A fact
 		// about this machine's identity, like SiteRoot; it grants nothing.
 		"SiteDomain": true,
 

@@ -185,7 +185,7 @@ func TestWebWorkersPassesOnlyTheSitesOwnHostName(t *testing.T) {
 		"-leading.example":         {},
 		"x.example --resolve evil": {},
 	} {
-		got, err := webWorkersArgs(ctx, &ExecEnv{SiteDomain: domain}, Params{})
+		got, err := webWorkersArgs(ctx, &ExecEnv{SiteDomain: func() string { return domain }}, Params{})
 		if err != nil || strings.Join(got, "|") != strings.Join(want, "|") {
 			t.Errorf("SiteDomain %q gave %q (%v), want %q", domain, got, err, want)
 		}

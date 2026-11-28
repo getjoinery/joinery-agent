@@ -78,8 +78,9 @@ var webWorkersDomain = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Z
 // webWorkersArgs passes the site's own domain, read from its config, and
 // nothing when the machine has none or the name is not a host name.
 func webWorkersArgs(ctx context.Context, env *ExecEnv, params Params) ([]string, error) {
-	if env == nil || !webWorkersDomain.MatchString(env.SiteDomain) {
+	d := env.siteDomain()
+	if !webWorkersDomain.MatchString(d) {
 		return []string{}, nil
 	}
-	return []string{env.SiteDomain}, nil
+	return []string{d}, nil
 }

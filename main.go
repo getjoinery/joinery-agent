@@ -24,7 +24,7 @@ import (
 // must stay ABOVE 1.1.0 forever - install_agent.sh's downgrade guard sorts
 // with sort -V and refuses to replace a "newer" binary, so anything below
 // 1.1.0 strands those agents permanently.
-var version = "1.137.0"
+var version = "1.137.1"
 
 // How often the idle loop looks at the shipped agent_dist manifest. Update
 // checks never run while a job is executing.
@@ -275,8 +275,8 @@ func execEnvFor(cfg *Config, db *DB) *primitives.ExecEnv {
 		SiteRoot: cfg.SiteRoot,
 		WebRoot:  cfg.WebRoot,
 		// The site's own domain, which check_status reports so the plane
-		// can fill a node record that has no site address.
-		SiteDomain: cfg.SiteDomain,
+		// can fill a node record that has no site address. Read when asked.
+		SiteDomain: func() string { return currentSiteDomain(cfg) },
 		DB:         dbForPrimitives,
 		// The release keys the agent and the site trust, which check_status
 		// reports (specs/release_key_rotation.md R6).
