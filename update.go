@@ -461,6 +461,15 @@ func (u *Updater) CheckAndApply() bool {
 		return false
 	}
 
+	// Never back to an older release, however it is signed: whoever controls
+	// what is on offer could otherwise put back a version with a hole a later
+	// one fixed. Nothing newer is on offer, so this agent is current.
+	if versionOlder(m.Version, u.running) {
+		u.setState(u.running, updateStateCurrent)
+		u.warnOnce("older-"+m.Version, "self-update: v%s is on offer, older than v%s running here; an older agent is never installed", m.Version, u.running)
+		return false
+	}
+
 	// Never over a version still on trial: the swap would make it the .bak, so
 	// a failure of the newer one would roll back onto a binary nobody has seen
 	// work. The next check after the trial installs it.

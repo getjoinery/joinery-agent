@@ -63,7 +63,7 @@ const agentConvergeOnly = "--only=install_agent.sh"
 // Params are ignored: the word takes none (pinned).
 func agentConvergeArgv(_ context.Context, env *ExecEnv, _ Params) ([]string, error) {
 	if env == nil || env.SiteRoot == "" {
-		return nil, refusedf("agent_converge needs a site tree: install_agent.sh is not in the support bundle a machine with no site runs from")
+		return nil, refusedf("agent_converge needs a site tree: on a machine with no site the runner never runs install_agent.sh, which only a first install runs by name")
 	}
 	return []string{agentConvergeOnly}, nil
 }

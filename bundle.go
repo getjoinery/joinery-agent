@@ -91,6 +91,11 @@ func bundleStampPath() string { return BundleRoot() + ".version" }
 type bundleStamp struct {
 	Version      string `json:"version"`
 	SourceSha256 string `json:"source_sha256"`
+	// Release is the release whose logged statement recorded this bundle,
+	// where the machine checks the public log: a bundle of an older release
+	// is refused (WP2 of specs/security_fixes_on_relay_and_dns.md). Empty
+	// where nothing logged says which release it was.
+	Release string `json:"release,omitempty"`
 }
 
 func readBundleStamp() *bundleStamp {
@@ -367,8 +372,16 @@ func (b *BundleSync) installFrom(body io.Reader, wantSha string, fetchStatement 
 		return "", err
 	}
 	keys := trust.releasePublicKeys()
+	release := ""
 	if logged != nil {
 		keys = logged.releaseKeys()
+		release = logged.version
+		// Never back to an older release's bundle: its scripts are the
+		// publisher's, and may carry a hole a later release fixed.
+		if prev := readBundleStamp(); prev != nil && prev.Release != "" && versionOlder(release, prev.Release) {
+			removeTree(staging)
+			return "", fmt.Errorf("the bundle is release %s's, older than release %s's in place; an older release's bundle is never put back", release, prev.Release)
+		}
 	}
 	version, signer, err := verifyBundleTree(staging, keys)
 	if err != nil {
@@ -401,7 +414,7 @@ func (b *BundleSync) installFrom(body io.Reader, wantSha string, fetchStatement 
 	}
 	removeTree(old)
 
-	stamp, _ := json.Marshal(bundleStamp{Version: version, SourceSha256: strings.ToLower(wantSha)})
+	stamp, _ := json.Marshal(bundleStamp{Version: version, SourceSha256: strings.ToLower(wantSha), Release: release})
 	if err := os.WriteFile(bundleStampPath(), append(stamp, '\n'), 0o644); err != nil {
 		// The tree is in place and usable; only the record of it failed. Say
 		// so rather than tearing down working scripts over a bookkeeping file.
