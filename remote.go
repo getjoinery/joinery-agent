@@ -554,6 +554,12 @@ func (r *RemoteSource) claim(ctx context.Context) (*RemoteJob, error) {
 		if v := primitives.RootAccessReport(ctx, r.env); v != "" {
 			claimBody["root_access"] = v
 		}
+		// How far the site's setup wizard has got (specs/wizard_help_from_getjoinery.md,
+		// section 3): step keys and closed-set words the site recorded, no text.
+		// Left out when there is no good record, so the plane keeps the last.
+		if v := primitives.SetupProgressReport(ctx, r.env); v != nil {
+			claimBody["setup_progress"] = v
+		}
 		// The site's unseal daemon in one word (specs/unseal_daemon.md, Managed
 		// nodes): absent, running, restarting, down, previous, held, unlocked.
 		// Read from the files root left and the process table, never the
