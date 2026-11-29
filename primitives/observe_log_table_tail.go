@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -18,23 +19,31 @@ import (
 // HOSTILE-CALLER REVIEW (rule 5 of specs/agent_recipes_and_vocabulary.md).
 //
 // What is the worst a compromised management node can do with this word? Read,
-// on a node whose owner has left the switch on, the newest 200 rows of one of
-// six log tables — with the members' addresses, the webhook payloads, the
-// submitted forms and an error's stack trace never selected, and every text
-// column masked. That is the "redacted log excerpts" cell of the
-// accepted-limits table, no wider.
+// on a node whose owner has left the switch on, any rows of the last week, 200
+// at a time, of one of seven tables (six logs and the outbox) — with the
+// members' addresses, the webhook payloads, the submitted forms, an error's
+// stack trace and every outgoing mail's addresses, subject and body never
+// selected, and every text column masked. `older_than_hours` lets it walk the
+// week back an hour at a time: 167 calls, up to 33,400 rows per table (five
+// times that with an event word), including the week before it was
+// compromised. That is the "redacted log excerpts" cell of the accepted-limits
+// table, over the week of log files the same switch already grants
+// (specs/agent_words_outbox_email_window.md, WP1; owner Q2).
 //
 // What it cannot do:
 //
-//   - Name a table, a column, or a query. `table` is an ENUM of six words
-//     compiled here, each bound to ONE query string in this file with ONE
-//     placeholder, the row limit. No SQL, no fragment, no column name, no
-//     ORDER BY travels from the plane; a job carrying any other field is
-//     refused before this code runs.
+//   - Name a table, a column, or a query. `table` is an ENUM of seven words
+//     compiled here, each bound to ONE query string in this file whose only
+//     placeholders are bound ints: the row limit and the two hour bounds. No
+//     SQL, no fragment, no column name, no ORDER BY travels from the plane; a
+//     job carrying any other field is refused before this code runs.
 //   - See what the column lists leave out: log_ip, rql_ip_address,
 //     lfe_user_agent, lfe_form, wbh_payload, err_context, err_description,
-//     err_error. Not masked — never selected. A
-//     test pins that none of those names appears in any query here.
+//     err_error, and of the outbox equ_to_name, equ_from_name, equ_subject,
+//     equ_body, equ_recipients, equ_message_extras, equ_once_key,
+//     equ_entity_id, equ_ers_recurring_email_log_id. Not masked — never
+//     selected. A test pins that none of those names appears in any query
+//     here.
 //   - Read without the owner's leave. The switch is checked FIRST; this word
 //     needs the database, so it reads the setting and nothing else.
 //   - Flood the plane. At most 200 rows and 48 KiB of encoded rows; 1000 rows
@@ -63,17 +72,41 @@ import (
 // exceptions. The worst the plane reads is 200 redacted error messages of a
 // site whose owner allows log access: the same cell as the error LOG FILE
 // site_log already returns.
+//
+// `older_than_hours` (specs/agent_words_outbox_email_window.md, WP1). Only rows
+// earlier than that many hours ago, a bound int 1..167. The read is always a
+// window with a floor: from `hours` ago, or 168 when `hours` is absent, to
+// `older_than_hours` ago; `hours` must be larger. Agent 1.139.0.
+//
+// `table: outbox` (the same spec, WP2; agent 1.139.0). The site's
+// equ_queued_emails: when a mail was queued, sent or given up, its status and
+// retries, the provider, its template and entity type (each reduced to a word),
+// the error the provider or mailer threw, and the domain after the LAST @ of
+// its To and From, only when that is a hostname. equ_to and equ_from are named
+// only inside those two domain expressions; no address, name, subject or body
+// is selected. Rows the site marked as a member's own mail
+// (equ_is_member_mail true) never appear, nor rows written before the mark
+// with neither template nor entity type, which may be a member's. Every
+// whitespace-free run containing an @ in the error becomes <address> before
+// redaction; a display name a provider echoes back ("'to' is not valid: Jane
+// Doe <...>") is free text and passes, as free text does in the other tables.
+// Reach: template, recipient domain and time together say what the site told
+// whom and when — a subscription that expired, a payment overdue, a password
+// reset — which for a one-person domain is one person's account trouble: the
+// same kind of account activity table=logins already returns behind the same
+// switch. Members' own mail never appears.
 func init() {
 	Register(Primitive{
 		Name:        "log_table_tail",
 		Class:       ClassObserve,
-		Description: "The newest rows of one of the site's own log tables (logins, requests, events, form_errors, webhooks, errors) from a compiled column list, redacted on the node, optionally only the last hours, for events only one compiled kind of event (the vault's window rows), and for errors only one compiled kind of error (script policy refusals, database errors, exceptions); refused unless the site's owner allows log access.",
+		Description: "The newest rows of one of the site's own log tables (logins, requests, events, form_errors, webhooks, errors) or of its outbox (when it sent mail, which template, to which domain; never an address, subject or body, never members' own mail) from a compiled column list, redacted on the node, optionally only the last hours and only rows older than some hours, for events only one compiled kind of event (the vault's window rows), and for errors only one compiled kind of error (script policy refusals, database errors, exceptions); refused unless the site's owner allows log access.",
 		Params: []ParamSpec{
 			{Name: "table", Type: ParamEnum, Required: true, Values: logTableNames},
 			{Name: "rows", Type: ParamInt, Min: 1, Max: logEventMaxRows},
 			{Name: "event", Type: ParamEnum, Values: logEventNames},
 			{Name: "kind", Type: ParamEnum, Values: logKindNames},
 			{Name: "hours", Type: ParamInt, Min: 1, Max: logTableMaxHours},
+			{Name: "older_than_hours", Type: ParamInt, Min: 1, Max: logTableMaxHours - 1},
 		},
 		RequiresLogAccess: true,
 		Run:               runLogTableTail,
@@ -121,12 +154,16 @@ var logKindNames = []string{"script_policy", "database", "exceptions"}
 
 // logTable is one entry of the compiled list: the enum word, the columns
 // returned in order, and the time column the tail is ordered by. selects
-// holds the expression for a column that is not selected as it stands.
+// holds the expression for a column that is not selected as it stands. where
+// is a compiled condition every read of the table carries. shape, when set,
+// reduces a row's values on the node before the row is measured and redacted.
 type logTable struct {
 	table      string
 	columns    []string
 	timeColumn string
 	selects    map[string]string
+	where      string
+	shape      func(row map[string]interface{})
 }
 
 // logTables is the closed list. The "left out" columns of the spec's table are
@@ -167,10 +204,54 @@ var logTables = map[string]logTable{
 		// A message can carry a whole query or a page of script; the start says which error it is.
 		selects: map[string]string{"err_message": "left(err_message, 500) AS err_message"},
 	},
+	"outbox": {
+		table: "equ_queued_emails",
+		columns: []string{"equ_queued_email_id", "equ_timestamp", "equ_sent_time", "equ_given_up_time",
+			"equ_status", "equ_retry_count", "equ_service", "equ_template", "equ_entity_type", "equ_error",
+			"to_domain", "from_domain"},
+		timeColumn: "equ_timestamp",
+		// The domain after the LAST @, only when it is a hostname; NULL
+		// otherwise. \Z is the end of the string in a Postgres regex.
+		selects: map[string]string{
+			"to_domain":   outboxToDomain,
+			"from_domain": outboxFromDomain,
+		},
+		// A member's own mail never; nor a row from before the mark with
+		// nothing saying it is the site's.
+		where: "equ_is_member_mail IS NOT TRUE AND NOT (equ_is_member_mail IS NULL AND equ_template IS NULL AND equ_entity_type IS NULL)",
+		shape: shapeOutboxRow,
+	},
+}
+
+// The two expressions equ_to and equ_from are named in, and nowhere else.
+const (
+	outboxToDomain   = `lower(substring(equ_to from '@([A-Za-z0-9.-]+)\Z')) AS to_domain`
+	outboxFromDomain = `lower(substring(equ_from from '@([A-Za-z0-9.-]+)\Z')) AS from_domain`
+)
+
+// outboxAddressRun is any whitespace-free run containing an @: an address,
+// well formed or not ("jane.doe@gmail", "<a@b>,").
+var outboxAddressRun = regexp.MustCompile(`\S*@\S*`)
+
+// shapeOutboxRow reduces the three word columns to a word and masks every
+// address in the error, before redact.Fields sees the row.
+func shapeOutboxRow(row map[string]interface{}) {
+	for _, column := range []string{"equ_service", "equ_template", "equ_entity_type"} {
+		if s, ok := row[column].(string); ok {
+			row[column] = safeWord(s, 64)
+		}
+	}
+	if s, ok := row["equ_error"].(string); ok {
+		row["equ_error"] = maskOutboxAddresses(s)
+	}
+}
+
+func maskOutboxAddresses(s string) string {
+	return outboxAddressRun.ReplaceAllString(s, "<address>")
 }
 
 // logTableNames is the enum, in a fixed order.
-var logTableNames = []string{"logins", "requests", "events", "form_errors", "webhooks", "errors"}
+var logTableNames = []string{"logins", "requests", "events", "form_errors", "webhooks", "errors", "outbox"}
 
 // logTableExcludedColumns are the columns the spec leaves out and why; the
 // gate is that none appears in any query this file builds.
@@ -183,6 +264,17 @@ var logTableExcludedColumns = []string{
 	"err_context",     // the stack trace, with the arguments each call was given
 	"err_description", // free text a caller attached to the error
 	"err_error",       // the serialized error
+
+	// The outbox: names, content, and what would tie a row to one member.
+	"equ_to_name",
+	"equ_from_name",
+	"equ_subject",
+	"equ_body",
+	"equ_recipients",
+	"equ_message_extras",
+	"equ_once_key",
+	"equ_entity_id",
+	"equ_ers_recurring_email_log_id",
 }
 
 // logTableQuery is the one query string per enum word. The only placeholder is
@@ -201,11 +293,22 @@ func logTableQueryFor(word, event string, withHours bool) (string, logTable, boo
 // logTableQueryNarrowed is logTableQueryFor with a kind word as well (table
 // errors only): one more compiled condition.
 func logTableQueryNarrowed(word, event, kind string, withHours bool) (string, logTable, bool) {
+	return logTableQueryWindow(word, event, kind, withHours, false)
+}
+
+// logTableQueryWindow is logTableQueryNarrowed with an upper bound as well:
+// withOlder adds "earlier than $3 hours ago". A window always has a floor, so
+// withOlder implies the $2 hours condition (the caller binds 168 when the job
+// gave no hours).
+func logTableQueryWindow(word, event, kind string, withHours, withOlder bool) (string, logTable, bool) {
 	t, ok := logTables[word]
 	if !ok {
 		return "", logTable{}, false
 	}
 	var where []string
+	if t.where != "" {
+		where = append(where, t.where)
+	}
 	if kind != "" {
 		condition, ok := logKinds[kind]
 		if !ok || word != "errors" {
@@ -224,8 +327,11 @@ func logTableQueryNarrowed(word, event, kind string, withHours bool) (string, lo
 		}
 		where = append(where, "evl_event IN ("+strings.Join(quoted, ", ")+")")
 	}
-	if withHours {
+	if withHours || withOlder {
 		where = append(where, t.timeColumn+" >= now() - make_interval(hours => $2::int)")
+	}
+	if withOlder {
+		where = append(where, t.timeColumn+" < now() - make_interval(hours => $3::int)")
 	}
 	clause := ""
 	if len(where) > 0 {
@@ -265,15 +371,26 @@ func runLogTableTail(ctx context.Context, env *ExecEnv, p Params) (map[string]in
 	if event == "" && limit > logTableMaxRows {
 		return nil, refusedf("rows above %d need an event: an unfiltered read stops at %d", logTableMaxRows, logTableMaxRows)
 	}
-	query, spec, ok := logTableQueryNarrowed(word, event, kind, p.Has("hours"))
+	withOlder := p.Has("older_than_hours")
+	hours := int64(logTableMaxHours)
+	if p.Has("hours") {
+		hours = p.Int("hours")
+	}
+	if withOlder && hours <= p.Int("older_than_hours") {
+		return nil, refusedf("hours (%d) must be more than older_than_hours (%d): the window runs from hours ago to older_than_hours ago", hours, p.Int("older_than_hours"))
+	}
+	query, spec, ok := logTableQueryWindow(word, event, kind, p.Has("hours"), withOlder)
 	if !ok {
 		// Validate already refused anything outside the enums; this is a
 		// build mistake, not a bad job.
 		return nil, fmt.Errorf("log_table_tail has no query for %q", word)
 	}
 	args := []interface{}{limit}
-	if p.Has("hours") {
-		args = append(args, p.Int("hours"))
+	if p.Has("hours") || withOlder {
+		args = append(args, hours)
+	}
+	if withOlder {
+		args = append(args, p.Int("older_than_hours"))
 	}
 	maxBytes := logTableMaxBytes
 	if event != "" {
@@ -292,7 +409,7 @@ func runLogTableTail(ctx context.Context, env *ExecEnv, p Params) (map[string]in
 	}
 	defer rows.Close()
 
-	shaped, truncated, err := shapeRows(rows, spec.columns, maxBytes)
+	shaped, truncated, err := shapeRows(rows, spec.columns, maxBytes, spec.shape)
 	if err != nil {
 		return nil, err
 	}
@@ -312,14 +429,18 @@ func runLogTableTail(ctx context.Context, env *ExecEnv, p Params) (map[string]in
 	if p.Has("hours") {
 		result["hours"] = p.Int("hours")
 	}
+	if withOlder {
+		result["older_than_hours"] = p.Int("older_than_hours")
+	}
 	redact.Fields(result)
 	return result, nil
 }
 
 // shapeRows turns the scanned rows into JSON-shaped maps keyed by column,
 // stopping when the encoded size would pass maxBytes. Timestamps become
-// RFC3339 strings, byte slices become strings, numbers and bools pass.
-func shapeRows(rows *sql.Rows, columns []string, maxBytes int) ([]interface{}, bool, error) {
+// RFC3339 strings, byte slices become strings, numbers and bools pass. shape,
+// when set, reduces each row before it is measured.
+func shapeRows(rows *sql.Rows, columns []string, maxBytes int, shape func(map[string]interface{})) ([]interface{}, bool, error) {
 	out := make([]interface{}, 0)
 	total := 0
 	for rows.Next() {
@@ -334,6 +455,9 @@ func shapeRows(rows *sql.Rows, columns []string, maxBytes int) ([]interface{}, b
 		row := make(map[string]interface{}, len(columns))
 		for i, col := range columns {
 			row[col] = jsonValue(values[i])
+		}
+		if shape != nil {
+			shape(row)
 		}
 		encoded, err := json.Marshal(row)
 		if err != nil {

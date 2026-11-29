@@ -51,6 +51,7 @@ func TestLogTableQueriesAreCompiledAndExcludeWhatTheSpecLeavesOut(t *testing.T) 
 		"form_errors": {"lfe_log_form_error_id", "lfe_error", "lfe_usr_user_id", "lfe_log_time", "lfe_page", "lfe_url", "lfe_context"},
 		"webhooks":    {"wbh_webhook_log_id", "wbh_provider", "wbh_event_type", "wbh_event_id", "wbh_processed", "wbh_error_message", "wbh_create_time"},
 		"errors":      {"err_general_error_id", "err_create_time", "err_level", "err_code", "err_message", "err_file", "err_line", "err_path", "err_usr_user_id"},
+		"outbox":      {"equ_queued_email_id", "equ_timestamp", "equ_sent_time", "equ_given_up_time", "equ_status", "equ_retry_count", "equ_service", "equ_template", "equ_entity_type", "equ_error", "to_domain", "from_domain"},
 	}
 	for _, word := range logTableNames {
 		query, spec, ok := logTableQuery(word)
@@ -366,5 +367,273 @@ func TestLogTableTailErrorRead(t *testing.T) {
 		Request{Primitive: "log_table_tail", Params: map[string]interface{}{"table": "errors"}})
 	if err == nil || !Refused(err) {
 		t.Errorf("errors must be refused while log access is off, got %v", err)
+	}
+}
+
+// older_than_hours (specs/agent_words_outbox_email_window.md, WP1).
+
+func TestLogTableTailOlderThanHoursIsBounded(t *testing.T) {
+	p, _ := Lookup("log_table_tail")
+	for _, bad := range []interface{}{0, 168, -1, "24"} {
+		if _, err := Validate(p.Params, map[string]interface{}{"table": "requests", "older_than_hours": bad}); err == nil {
+			t.Errorf("older_than_hours=%v must be refused", bad)
+		}
+	}
+	for _, good := range []interface{}{1, 167} {
+		if _, err := Validate(p.Params, map[string]interface{}{"table": "requests", "older_than_hours": good}); err != nil {
+			t.Errorf("older_than_hours=%v must pass: %v", good, err)
+		}
+	}
+}
+
+func TestLogTableTailWindowQuery(t *testing.T) {
+	for _, word := range logTableNames {
+		for _, hours := range []bool{false, true} {
+			query, spec, ok := logTableQueryWindow(word, "", "", hours, true)
+			if !ok {
+				t.Fatalf("no window query for %s", word)
+			}
+			floor := spec.timeColumn + " >= now() - make_interval(hours => $2::int)"
+			ceiling := spec.timeColumn + " < now() - make_interval(hours => $3::int)"
+			if !strings.Contains(query, floor) || !strings.Contains(query, ceiling) {
+				t.Errorf("%s (hours %v): a window has both a floor and an upper bound: %s", word, hours, query)
+			}
+			if strings.Count(query, "$") != 3 || !strings.HasSuffix(query, "LIMIT $1") {
+				t.Errorf("%s: three bound ints, the limit last: %s", word, query)
+			}
+		}
+	}
+	// Without older_than_hours, nothing changes.
+	q, _, _ := logTableQueryWindow("requests", "", "", true, false)
+	if strings.Contains(q, "$3") {
+		t.Errorf("no upper bound unless asked: %s", q)
+	}
+}
+
+func windowRows(n int) [][]driver.Value {
+	when := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
+	rows := make([][]driver.Value, 0, n)
+	for i := 0; i < n; i++ {
+		rows = append(rows, []driver.Value{int64(i), "mail", "send", int64(7), true, int64(200), nil, nil, "browser", int64(12), when})
+	}
+	return rows
+}
+
+func TestLogTableTailWindowRead(t *testing.T) {
+	env := logTableEnv(t, "1", map[string]fakeRows{
+		"rql_create_time < now() - make_interval(hours => $3::int)": {columns: logTables["requests"].columns, rows: windowRows(4)},
+	})
+	res, err := runLogTableTail(context.Background(), env, mustValidate(t, "log_table_tail",
+		map[string]interface{}{"table": "requests", "hours": 48, "older_than_hours": 24}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res["rows_returned"] != 4 || res["hours"] != int64(48) || res["older_than_hours"] != int64(24) {
+		t.Fatalf("window read and echo: %v", res)
+	}
+	// Without hours the floor is the week (168, bound as $2), so 167 is a
+	// window and passes the hours > older_than_hours rule.
+	res, err = runLogTableTail(context.Background(), env, mustValidate(t, "log_table_tail",
+		map[string]interface{}{"table": "requests", "older_than_hours": 167}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res["older_than_hours"] != int64(167) {
+		t.Errorf("older_than_hours is echoed: %v", res)
+	}
+	if _, present := res["hours"]; present {
+		t.Errorf("hours is echoed only when the job gave it: %v", res)
+	}
+	// The window must run somewhere.
+	for _, bad := range []map[string]interface{}{
+		{"table": "requests", "hours": 24, "older_than_hours": 24},
+		{"table": "requests", "hours": 10, "older_than_hours": 24},
+	} {
+		if _, err := runLogTableTail(context.Background(), env, mustValidate(t, "log_table_tail", bad)); err == nil || !Refused(err) {
+			t.Errorf("hours <= older_than_hours must be refused: %v, got %v", bad, err)
+		}
+	}
+}
+
+// table=outbox (the same spec, WP2).
+
+func TestLogTableTailOutboxSelectsOnlyTheCompiledList(t *testing.T) {
+	query, spec, ok := logTableQuery("outbox")
+	if !ok {
+		t.Fatal("outbox must have a query")
+	}
+	want := "SELECT equ_queued_email_id, equ_timestamp, equ_sent_time, equ_given_up_time, equ_status, equ_retry_count, " +
+		"equ_service, equ_template, equ_entity_type, equ_error, " +
+		`lower(substring(equ_to from '@([A-Za-z0-9.-]+)\Z')) AS to_domain, ` +
+		`lower(substring(equ_from from '@([A-Za-z0-9.-]+)\Z')) AS from_domain` +
+		" FROM equ_queued_emails WHERE "
+	if !strings.HasPrefix(query, want) {
+		t.Fatalf("outbox select list:\n got %s\nwant %s...", query, want)
+	}
+	if spec.timeColumn != "equ_timestamp" || !strings.HasSuffix(query, "ORDER BY equ_timestamp DESC LIMIT $1") {
+		t.Errorf("outbox orders by when the mail was queued: %s", query)
+	}
+	if !strings.Contains(query, "equ_is_member_mail IS NOT TRUE AND NOT (equ_is_member_mail IS NULL AND equ_template IS NULL AND equ_entity_type IS NULL)") {
+		t.Errorf("members' own mail, and unmarked rows with no template and no entity, must be left out: %s", query)
+	}
+	// equ_to and equ_from appear only inside the two domain expressions,
+	// in every variant of the query.
+	for _, hours := range []bool{false, true} {
+		for _, older := range []bool{false, true} {
+			q, _, _ := logTableQueryWindow("outbox", "", "", hours, older)
+			rest := strings.Replace(strings.Replace(q, outboxToDomain, "", 1), outboxFromDomain, "", 1)
+			for _, name := range []string{"equ_to", "equ_from"} {
+				if strings.Contains(rest, name) {
+					t.Errorf("%s named outside its domain expression: %s", name, q)
+				}
+			}
+			for _, excluded := range logTableExcludedColumns {
+				if strings.Contains(q, excluded) {
+					t.Errorf("outbox query names excluded column %s", excluded)
+				}
+			}
+		}
+	}
+	if _, _, ok := logTableQueryNarrowed("outbox", "vault_windows", "", false); ok {
+		t.Error("an event does not narrow the outbox")
+	}
+	if _, _, ok := logTableQueryNarrowed("outbox", "", "database", false); ok {
+		t.Error("a kind does not narrow the outbox")
+	}
+}
+
+// outboxDomain is what the compiled expression gives, in Go: the run of
+// hostname characters ending the string right after its last @, lowercased.
+// The fixture rows are built with it, so the shapes the spec names are pinned
+// to the pattern the query carries.
+func outboxDomain(addr string) interface{} {
+	i := strings.LastIndex(addr, "@")
+	if i < 0 {
+		return nil
+	}
+	host := addr[i+1:]
+	if host == "" {
+		return nil
+	}
+	for _, r := range host {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-') {
+			return nil
+		}
+	}
+	return strings.ToLower(host)
+}
+
+func TestLogTableTailOutboxDomainShapes(t *testing.T) {
+	for addr, want := range map[string]interface{}{
+		`"a@b"@c.com`:         "c.com",
+		"x@y.com, jane@z.org": "z.org",
+		"no-at-sign.example":  nil,
+		"Jane <jane@Ex.org>":  nil,
+		"jane@ex.org; drop":   nil,
+		"site@GetJoinery.com": "getjoinery.com",
+	} {
+		if got := outboxDomain(addr); got != want {
+			t.Errorf("%q gives %v, want %v", addr, got, want)
+		}
+	}
+	if !strings.Contains(outboxToDomain, `'@([A-Za-z0-9.-]+)\Z'`) || !strings.HasPrefix(outboxToDomain, "lower(substring(equ_to from ") {
+		t.Errorf("the To expression is the compiled one: %s", outboxToDomain)
+	}
+}
+
+func TestLogTableTailOutboxShapesRows(t *testing.T) {
+	queued := time.Date(2026, 11, 28, 0, 32, 0, 0, time.UTC)
+	row := func(id int64, service, template, entity, errText string) []driver.Value {
+		var e driver.Value
+		if errText != "" {
+			e = errText
+		}
+		var tpl, ent driver.Value
+		if template != "" {
+			tpl = template
+		}
+		if entity != "" {
+			ent = entity
+		}
+		return []driver.Value{id, queued, nil, nil, "failed", int64(2), service, tpl, ent, e, nil, nil}
+	}
+	r1 := row(1, "smtp", "password_reset", "user", "Invalid address: (to): jane.doe@gmail")
+	r1[10] = outboxDomain(`"a@b"@c.com`)
+	r1[11] = outboxDomain("site@getjoinery.com")
+	r2 := row(2, "mail<gun>", "<script>alert(1)</script>", "sub scription", "550 rejected <a@b>, x@y.com rcpt; 'to' is not valid: Jane Doe <...>")
+	r2[10] = outboxDomain("x@y.com, jane@z.org")
+	r3 := row(3, "mailgun", "welcome", "", "")
+	r3[10] = outboxDomain("no-at-sign")
+	env := logTableEnv(t, "1", map[string]fakeRows{
+		// The fake answers by query text, so the member-mail row is the
+		// query's to leave out; the condition is pinned in the select-list
+		// test, and the rows here are the ones it lets through.
+		"FROM equ_queued_emails WHERE equ_is_member_mail IS NOT TRUE": {columns: logTables["outbox"].columns,
+			rows: [][]driver.Value{r1, r2, r3}},
+	})
+	res, err := runLogTableTail(context.Background(), env, mustValidate(t, "log_table_tail",
+		map[string]interface{}{"table": "outbox", "rows": 10}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res["table"] != "outbox" || res["rows_returned"] != 3 {
+		t.Fatalf("envelope: %v", res)
+	}
+	got := res["rows"].([]interface{})
+	first := got[0].(map[string]interface{})
+	if first["equ_error"] != "Invalid address: (to): <address>" {
+		t.Errorf("a malformed address is masked: %v", first["equ_error"])
+	}
+	if first["to_domain"] != "c.com" || first["from_domain"] != "getjoinery.com" || first["equ_template"] != "password_reset" {
+		t.Errorf("domains and template: %v", first)
+	}
+	second := got[1].(map[string]interface{})
+	if second["equ_service"] != "mailgun" || second["equ_template"] != "scriptalert1script" || second["equ_entity_type"] != "subscription" {
+		t.Errorf("the word columns are reduced to words: %v", second)
+	}
+	if second["equ_error"] != "550 rejected <address> <address> rcpt; 'to' is not valid: Jane Doe <...>" {
+		t.Errorf("every whitespace-free run with an @ is masked, a display name passes: %v", second["equ_error"])
+	}
+	if second["to_domain"] != "z.org" {
+		t.Errorf("the last @ of a list: %v", second["to_domain"])
+	}
+	third := got[2].(map[string]interface{})
+	if third["to_domain"] != nil || third["equ_error"] != nil || third["equ_entity_type"] != nil {
+		t.Errorf("no @ means no domain; NULLs stay NULL: %v", third)
+	}
+	for _, r := range got {
+		m := r.(map[string]interface{})
+		for _, excluded := range append([]string{"equ_to", "equ_from"}, logTableExcludedColumns...) {
+			if _, present := m[excluded]; present {
+				t.Errorf("column %s in the result", excluded)
+			}
+		}
+	}
+}
+
+func TestLogTableTailOutboxLeavesOutMemberMail(t *testing.T) {
+	// Against a fake that ignores WHERE, the proof is the condition itself:
+	// each fixture row's fate under it, evaluated here as Postgres would.
+	type fixture struct {
+		member           *bool
+		template, entity bool
+		kept             bool
+	}
+	yes, no := true, false
+	for name, f := range map[string]fixture{
+		"member mail":              {member: &yes, template: true, entity: true, kept: false},
+		"system mail":              {member: &no, kept: true},
+		"unmarked with a template": {member: nil, template: true, kept: true},
+		"unmarked with an entity":  {member: nil, entity: true, kept: true},
+		"unmarked with neither":    {member: nil, kept: false},
+	} {
+		notTrue := f.member == nil || !*f.member
+		unmarkedBare := f.member == nil && !f.template && !f.entity
+		if kept := notTrue && !unmarkedBare; kept != f.kept {
+			t.Errorf("%s: kept %v, want %v", name, kept, f.kept)
+		}
+	}
+	if logTables["outbox"].where != "equ_is_member_mail IS NOT TRUE AND NOT (equ_is_member_mail IS NULL AND equ_template IS NULL AND equ_entity_type IS NULL)" {
+		t.Errorf("the condition evaluated above is the one compiled: %s", logTables["outbox"].where)
 	}
 }
