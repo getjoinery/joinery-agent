@@ -66,7 +66,9 @@ var emailTextSettings = []string{"email_service", "email_fallback_service", "def
 
 // emailSwitchSettings are on/off settings, read as a boolean in SQL the way
 // EmailSender reads them: on only when the value is exactly "1".
-var emailSwitchSettings = []string{"emails_active", "email_test_mode", "email_dry_run"}
+// emails_active is not one: it is the email lists plugin's "Email campaigns
+// active", which says nothing about whether the site sends.
+var emailSwitchSettings = []string{"email_test_mode", "email_dry_run"}
 
 // emailSmtpAuth is whether SMTP signs in (SmtpConfig reads smtp_auth by PHP
 // truthiness: absent, empty and "0" are off). With it off no password is
@@ -137,9 +139,8 @@ func collectEmailStatus(ctx context.Context, db *sql.DB) (map[string]interface{}
 	}
 
 	out := map[string]interface{}{
-		"active":    switches[0].Valid && switches[0].Bool,
-		"test_mode": switches[1].Valid && switches[1].Bool,
-		"dry_run":   switches[2].Valid && switches[2].Bool,
+		"test_mode": switches[0].Valid && switches[0].Bool,
+		"dry_run":   switches[1].Valid && switches[1].Bool,
 	}
 	service := emailServiceWord(value["email_service"])
 	if service != "" {

@@ -101,9 +101,12 @@ func TestEmailStatusSmtpIncluded(t *testing.T) {
 		"email_service": "smtp", "email_fallback_service": "", "defaultemail": "Site <info@GetJoinery.com>x",
 		"smtp_sender": "bounce@getjoinery.com", "smtp_host": "mail.smtp2go.com", "smtp_port": "2525",
 		"mailgun_domain": "mg.example.com",
-	}, map[string]bool{"emails_active": true}, true, "smtp_password"))
+	}, nil, true, "smtp_password"))
+	if _, ok := out["active"]; ok {
+		t.Errorf("no active: emails_active is the email lists plugin's campaigns switch, not sending: %v", out)
+	}
 	want := map[string]interface{}{
-		"active": true, "test_mode": false, "dry_run": false, "service": "smtp", "included_mail": true,
+		"test_mode": false, "dry_run": false, "service": "smtp", "included_mail": true,
 		"envelope_domain": "getjoinery.com", "smtp_host": "mail.smtp2go.com", "smtp_port": 2525, "credentials_set": true,
 	}
 	for k, v := range want {
@@ -157,7 +160,7 @@ func TestEmailStatusOtherServicesAndDomains(t *testing.T) {
 	}, map[string]bool{"email_test_mode": true, "email_dry_run": true}, true, "mailgun_api_key"))
 	if out["service"] != "mailgun" || out["fallback_service"] != "other" || out["from_domain"] != "ex.org" ||
 		out["sending_domain"] != "mg.ex.org" || out["credentials_set"] != true || out["test_mode"] != true ||
-		out["dry_run"] != true || out["active"] != false {
+		out["dry_run"] != true {
 		t.Errorf("mailgun: %v", out)
 	}
 	if out["included_mail"] != false {
