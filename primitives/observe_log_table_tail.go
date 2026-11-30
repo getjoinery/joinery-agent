@@ -95,11 +95,34 @@ import (
 // reset — which for a one-person domain is one person's account trouble: the
 // same kind of account activity table=logins already returns behind the same
 // switch. Members' own mail never appears.
+//
+// `table: mailbox_outcomes` and `table: mailbox_reports` (agent 1.141.0; the
+// 2026-11-30 entries of specs/agent_recipes_and_vocabulary.md). The mailbox's
+// transaction log (iel_inbound_email_logs) is members' own mail, so neither
+// word returns a line about one message to a person:
+//
+//   - mailbox_outcomes is counts only: per hour, per receiving domain (the
+//     domain after the last @ of the address it arrived at), per outcome
+//     (forwarded, stored, report_filed, rejected, ...), how many. No sender,
+//     subject, address or destination is selected; iel_from_address,
+//     iel_subject and iel_destinations never appear in its query.
+//   - mailbox_reports is one line per DMARC or TLS report filed
+//     (iel_status = 'report_filed'): mail from a reporting provider to the
+//     site's postmaster, not a member's. When, the reporter's domain, the
+//     receiving domain, and the filing note (kind, reporter, parsed or not,
+//     source count), cut to 300 characters with every address masked.
+//
+// Reach: when each of a site's own domains received mail and what became of
+// it, an hour at a time, which for a one-person domain is when that person
+// got mail: the arrival metadata the accepted-limits table grants the plane,
+// the same kind mailbox_status already counts by the week. Who wrote, what
+// about, and to which address never leave. A site without the mailbox plugin
+// has no such table, and the word says so.
 func init() {
 	Register(Primitive{
 		Name:        "log_table_tail",
 		Class:       ClassObserve,
-		Description: "The newest rows of one of the site's own log tables (logins, requests, events, form_errors, webhooks, errors) or of its outbox (when it sent mail, which template, to which domain; never an address, subject or body, never members' own mail) from a compiled column list, redacted on the node, optionally only the last hours and only rows older than some hours, for events only one compiled kind of event (the vault's window rows), and for errors only one compiled kind of error (script policy refusals, database errors, exceptions); refused unless the site's owner allows log access.",
+		Description: "The newest rows of one of the site's own log tables (logins, requests, events, form_errors, webhooks, errors) or of its outbox (when it sent mail, which template, to which domain; never an address, subject or body, never members' own mail), or of its mailbox log as hourly counts per receiving domain and outcome (mailbox_outcomes) or the DMARC and TLS reports it filed (mailbox_reports; never a member's mail, sender, subject or address), from a compiled column list, redacted on the node, optionally only the last hours and only rows older than some hours, for events only one compiled kind of event (the vault's window rows), and for errors only one compiled kind of error (script policy refusals, database errors, exceptions); refused unless the site's owner allows log access.",
 		Params: []ParamSpec{
 			{Name: "table", Type: ParamEnum, Required: true, Values: logTableNames},
 			{Name: "rows", Type: ParamInt, Min: 1, Max: logEventMaxRows},
@@ -164,6 +187,13 @@ type logTable struct {
 	selects    map[string]string
 	where      string
 	shape      func(row map[string]interface{})
+	// groupBy, when set, makes the read a count: the compiled GROUP BY list,
+	// and orderBy the compiled ORDER BY in place of the time column.
+	groupBy string
+	orderBy string
+	// optional marks a table only some sites have (a plugin's); the read
+	// checks it exists before asking for rows.
+	optional bool
 }
 
 // logTables is the closed list. The "left out" columns of the spec's table are
@@ -221,6 +251,47 @@ var logTables = map[string]logTable{
 		where: "equ_is_member_mail IS NOT TRUE AND NOT (equ_is_member_mail IS NULL AND equ_template IS NULL AND equ_entity_type IS NULL)",
 		shape: shapeOutboxRow,
 	},
+	"mailbox_outcomes": {
+		table:      "iel_inbound_email_logs",
+		columns:    []string{"hour", "to_domain", "iel_status", "messages"},
+		timeColumn: "iel_create_time",
+		selects: map[string]string{
+			"hour":      "date_trunc('hour', iel_create_time) AS hour",
+			"to_domain": mailboxToDomain,
+			"messages":  "count(iel_inbound_email_log_id) AS messages",
+		},
+		groupBy:  "1, 2, 3",
+		orderBy:  "1 DESC, 2, 3",
+		optional: true,
+	},
+	"mailbox_reports": {
+		table:      "iel_inbound_email_logs",
+		columns:    []string{"iel_inbound_email_log_id", "iel_create_time", "reporter_domain", "to_domain", "iel_destinations"},
+		timeColumn: "iel_create_time",
+		selects: map[string]string{
+			"reporter_domain":  mailboxReporterDomain,
+			"to_domain":        mailboxToDomain,
+			"iel_destinations": "left(iel_destinations, 300) AS iel_destinations",
+		},
+		where:    "iel_status = 'report_filed'",
+		shape:    shapeMailboxReportRow,
+		optional: true,
+	},
+}
+
+// The mailbox log's two address columns are named in these expressions and
+// nowhere else: the domain after the last @, only when it is a hostname (an
+// address in angle brackets keeps its closing bracket out of the match).
+const (
+	mailboxToDomain       = `lower(substring(iel_to_address from '@([A-Za-z0-9.-]+)>?\Z')) AS to_domain`
+	mailboxReporterDomain = `lower(substring(iel_from_address from '@([A-Za-z0-9.-]+)>?\Z')) AS reporter_domain`
+)
+
+// shapeMailboxReportRow masks every address in a report's filing note.
+func shapeMailboxReportRow(row map[string]interface{}) {
+	if s, ok := row["iel_destinations"].(string); ok {
+		row["iel_destinations"] = maskOutboxAddresses(s)
+	}
 }
 
 // The two expressions equ_to and equ_from are named in, and nowhere else.
@@ -251,7 +322,7 @@ func maskOutboxAddresses(s string) string {
 }
 
 // logTableNames is the enum, in a fixed order.
-var logTableNames = []string{"logins", "requests", "events", "form_errors", "webhooks", "errors", "outbox"}
+var logTableNames = []string{"logins", "requests", "events", "form_errors", "webhooks", "errors", "outbox", "mailbox_outcomes", "mailbox_reports"}
 
 // logTableExcludedColumns are the columns the spec leaves out and why; the
 // gate is that none appears in any query this file builds.
@@ -275,6 +346,15 @@ var logTableExcludedColumns = []string{
 	"equ_once_key",
 	"equ_entity_id",
 	"equ_ers_recurring_email_log_id",
+
+	// The mailbox log: a message's subject, its sender's and receiver's
+	// whole address are in no query (the two domain expressions name the
+	// address columns and keep only the domain), nor the mailbox, message or
+	// error a line belongs to.
+	"iel_subject",
+	"iel_error_message",
+	"iel_iea_inbound_email_alias_id",
+	"iel_iem_inbound_email_message_id",
 }
 
 // logTableQuery is the one query string per enum word. The only placeholder is
@@ -337,6 +417,13 @@ func logTableQueryWindow(word, event, kind string, withHours, withOlder bool) (s
 	if len(where) > 0 {
 		clause = " WHERE " + strings.Join(where, " AND ")
 	}
+	if t.groupBy != "" {
+		clause += " GROUP BY " + t.groupBy
+	}
+	orderBy := t.timeColumn + " DESC"
+	if t.orderBy != "" {
+		orderBy = t.orderBy
+	}
 	selected := make([]string, len(t.columns))
 	for i, column := range t.columns {
 		selected[i] = column
@@ -344,8 +431,8 @@ func logTableQueryWindow(word, event, kind string, withHours, withOlder bool) (s
 			selected[i] = expression
 		}
 	}
-	return fmt.Sprintf("SELECT %s FROM %s%s ORDER BY %s DESC LIMIT $1",
-		strings.Join(selected, ", "), t.table, clause, t.timeColumn), t, true
+	return fmt.Sprintf("SELECT %s FROM %s%s ORDER BY %s LIMIT $1",
+		strings.Join(selected, ", "), t.table, clause, orderBy), t, true
 }
 
 func runLogTableTail(ctx context.Context, env *ExecEnv, p Params) (map[string]interface{}, error) {
@@ -402,6 +489,15 @@ func runLogTableTail(ctx context.Context, env *ExecEnv, p Params) (map[string]in
 	db, err := env.DB()
 	if err != nil {
 		return nil, fmt.Errorf("the site database is not answering: %v", err)
+	}
+	if spec.optional {
+		var present sql.NullString
+		if err := db.QueryRowContext(ctx, "SELECT to_regclass($1)::text", spec.table).Scan(&present); err != nil {
+			return nil, fmt.Errorf("checking for %s: %v", spec.table, err)
+		}
+		if !present.Valid {
+			return nil, refusedf("this site has no %s: the plugin that writes it is not installed here", word)
+		}
 	}
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {

@@ -45,13 +45,15 @@ func TestLogTableQueriesAreCompiledAndExcludeWhatTheSpecLeavesOut(t *testing.T) 
 		t.Fatalf("enum has %d words, table map has %d", len(logTableNames), len(logTables))
 	}
 	want := map[string][]string{
-		"logins":      {"log_login_id", "log_usr_user_id", "log_login_time", "log_login_type"},
-		"requests":    {"rql_request_log_id", "rql_feature", "rql_action", "rql_usr_user_id", "rql_was_success", "rql_status_code", "rql_error_type", "rql_note", "rql_api_key_type", "rql_response_ms", "rql_create_time"},
-		"events":      {"evl_event_log_id", "evl_event", "evl_usr_user_id", "evl_create_time", "evl_was_success", "evl_note"},
-		"form_errors": {"lfe_log_form_error_id", "lfe_error", "lfe_usr_user_id", "lfe_log_time", "lfe_page", "lfe_url", "lfe_context"},
-		"webhooks":    {"wbh_webhook_log_id", "wbh_provider", "wbh_event_type", "wbh_event_id", "wbh_processed", "wbh_error_message", "wbh_create_time"},
-		"errors":      {"err_general_error_id", "err_create_time", "err_level", "err_code", "err_message", "err_file", "err_line", "err_path", "err_usr_user_id"},
-		"outbox":      {"equ_queued_email_id", "equ_timestamp", "equ_sent_time", "equ_given_up_time", "equ_status", "equ_retry_count", "equ_service", "equ_template", "equ_entity_type", "equ_error", "to_domain", "from_domain"},
+		"logins":           {"log_login_id", "log_usr_user_id", "log_login_time", "log_login_type"},
+		"requests":         {"rql_request_log_id", "rql_feature", "rql_action", "rql_usr_user_id", "rql_was_success", "rql_status_code", "rql_error_type", "rql_note", "rql_api_key_type", "rql_response_ms", "rql_create_time"},
+		"events":           {"evl_event_log_id", "evl_event", "evl_usr_user_id", "evl_create_time", "evl_was_success", "evl_note"},
+		"form_errors":      {"lfe_log_form_error_id", "lfe_error", "lfe_usr_user_id", "lfe_log_time", "lfe_page", "lfe_url", "lfe_context"},
+		"webhooks":         {"wbh_webhook_log_id", "wbh_provider", "wbh_event_type", "wbh_event_id", "wbh_processed", "wbh_error_message", "wbh_create_time"},
+		"errors":           {"err_general_error_id", "err_create_time", "err_level", "err_code", "err_message", "err_file", "err_line", "err_path", "err_usr_user_id"},
+		"outbox":           {"equ_queued_email_id", "equ_timestamp", "equ_sent_time", "equ_given_up_time", "equ_status", "equ_retry_count", "equ_service", "equ_template", "equ_entity_type", "equ_error", "to_domain", "from_domain"},
+		"mailbox_outcomes": {"hour", "to_domain", "iel_status", "messages"},
+		"mailbox_reports":  {"iel_inbound_email_log_id", "iel_create_time", "reporter_domain", "to_domain", "iel_destinations"},
 	}
 	for _, word := range logTableNames {
 		query, spec, ok := logTableQuery(word)
@@ -67,8 +69,11 @@ func TestLogTableQueriesAreCompiledAndExcludeWhatTheSpecLeavesOut(t *testing.T) 
 		if strings.Count(query, "$") != 1 || !strings.HasSuffix(query, "LIMIT $1") {
 			t.Errorf("%s must carry exactly one placeholder, the limit: %s", word, query)
 		}
-		if !strings.Contains(query, "ORDER BY "+spec.timeColumn+" DESC") {
+		if spec.groupBy == "" && !strings.Contains(query, "ORDER BY "+spec.timeColumn+" DESC") {
 			t.Errorf("%s must order by its time column: %s", word, query)
+		}
+		if spec.groupBy != "" && !strings.Contains(query, "ORDER BY 1 DESC") {
+			t.Errorf("%s, a count, must order by its hour, newest first: %s", word, query)
 		}
 		for _, excluded := range logTableExcludedColumns {
 			if strings.Contains(query, excluded) {
@@ -635,5 +640,87 @@ func TestLogTableTailOutboxLeavesOutMemberMail(t *testing.T) {
 	}
 	if logTables["outbox"].where != "equ_is_member_mail IS NOT TRUE AND NOT (equ_is_member_mail IS NULL AND equ_template IS NULL AND equ_entity_type IS NULL)" {
 		t.Errorf("the condition evaluated above is the one compiled: %s", logTables["outbox"].where)
+	}
+}
+
+// table=mailbox_outcomes and table=mailbox_reports (agent 1.141.0): members'
+// own mail never leaves as a line, only as counts; a filed report is a line.
+func TestLogTableTailMailboxReadsSelectOnlyWhatTheyMay(t *testing.T) {
+	for _, hours := range []bool{false, true} {
+		for _, older := range []bool{false, true} {
+			q, _, ok := logTableQueryWindow("mailbox_outcomes", "", "", hours, older)
+			if !ok {
+				t.Fatal("mailbox_outcomes must have a query")
+			}
+			for _, never := range []string{"iel_from_address", "iel_subject", "iel_destinations", "iel_error_message", "iel_iea_", "iel_iem_"} {
+				if strings.Contains(q, never) {
+					t.Errorf("the counts name %s: %s", never, q)
+				}
+			}
+			if strings.Count(q, "iel_to_address") != 1 || !strings.Contains(q, mailboxToDomain) {
+				t.Errorf("the receiving address appears only inside its domain expression: %s", q)
+			}
+			if !strings.Contains(q, "count(iel_inbound_email_log_id) AS messages") || !strings.Contains(q, "GROUP BY 1, 2, 3") {
+				t.Errorf("the outcomes read is a count by hour, domain and outcome: %s", q)
+			}
+			r, _, _ := logTableQueryWindow("mailbox_reports", "", "", hours, older)
+			if !strings.Contains(r, "WHERE iel_status = 'report_filed'") {
+				t.Errorf("the reports read is filed reports only: %s", r)
+			}
+			rest := strings.Replace(strings.Replace(r, mailboxToDomain, "", 1), mailboxReporterDomain, "", 1)
+			if strings.Contains(rest, "iel_to_address") || strings.Contains(rest, "iel_from_address") || strings.Contains(rest, "iel_subject") {
+				t.Errorf("no address or subject outside the two domain expressions: %s", r)
+			}
+		}
+	}
+	for _, narrowing := range [][2]string{{"vault_windows", ""}, {"", "database"}} {
+		for _, word := range []string{"mailbox_outcomes", "mailbox_reports"} {
+			if _, _, ok := logTableQueryNarrowed(word, narrowing[0], narrowing[1], false); ok {
+				t.Errorf("an event or kind does not narrow %s", word)
+			}
+		}
+	}
+}
+
+func TestLogTableTailMailboxReads(t *testing.T) {
+	hour := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	env := logTableEnv(t, "1", map[string]fakeRows{
+		"to_regclass": {columns: []string{"to_regclass"}, rows: [][]driver.Value{{"iel_inbound_email_logs"}}},
+		"GROUP BY 1, 2, 3": {columns: logTables["mailbox_outcomes"].columns, rows: [][]driver.Value{
+			{hour, "home.example.org", "report_filed", int64(1)},
+			{hour, "home.example.org", "stored", int64(4)},
+		}},
+		"WHERE iel_status = 'report_filed'": {columns: logTables["mailbox_reports"].columns, rows: [][]driver.Value{
+			{int64(7), hour, "google.com", "home.example.org", "dmarc_aggregate from google.com (failed) postmaster@home.example.org"},
+		}},
+	})
+	res, err := runLogTableTail(context.Background(), env, mustValidate(t, "log_table_tail", map[string]interface{}{"table": "mailbox_outcomes"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := res["rows"].([]interface{})
+	if len(counts) != 2 || counts[1].(map[string]interface{})["messages"] != int64(4) {
+		t.Fatalf("the counts come back as counted: %v", counts)
+	}
+	res, err = runLogTableTail(context.Background(), env, mustValidate(t, "log_table_tail", map[string]interface{}{"table": "mailbox_reports"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := res["rows"].([]interface{})[0].(map[string]interface{})
+	if line["reporter_domain"] != "google.com" || line["iel_destinations"] != "dmarc_aggregate from google.com (failed) <address>" {
+		t.Errorf("a report line carries its reporter's domain and its note with addresses masked: %v", line)
+	}
+
+	absent := logTableEnv(t, "1", map[string]fakeRows{
+		"to_regclass": {columns: []string{"to_regclass"}, rows: [][]driver.Value{{nil}}},
+	})
+	_, err = runLogTableTail(context.Background(), absent, mustValidate(t, "log_table_tail", map[string]interface{}{"table": "mailbox_reports"}))
+	if err == nil || !strings.Contains(err.Error(), "no mailbox_reports") {
+		t.Errorf("a site without the mailbox log is refused in words: %v", err)
+	}
+
+	off := logTableEnv(t, "0", nil)
+	if _, err := runLogTableTail(context.Background(), off, mustValidate(t, "log_table_tail", map[string]interface{}{"table": "mailbox_outcomes"})); err == nil {
+		t.Error("the owner's switch refuses the mailbox reads too")
 	}
 }
