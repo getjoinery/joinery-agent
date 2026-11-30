@@ -120,6 +120,8 @@ func TestRegistrationRefusesABadVocabulary(t *testing.T) {
 			Params: []ParamSpec{{Name: "x", Type: ParamList, Pattern: regexp.MustCompile(`^a$`)}}}},
 		{"an entry limit on a string", Primitive{Name: "bad_string_limit", Class: ClassObserve, Run: noopRun,
 			Params: []ParamSpec{{Name: "x", Type: ParamString, MaxEntries: 4}}}},
+		{"an output ceiling that is neither size", Primitive{Name: "bad_output_cap", Class: ClassObserve,
+			Script: &ScriptSpec{Interpreter: "/bin/true", ScriptPath: "x", OutputBytes: 200 * 1024}}},
 	}
 	for _, c := range cases {
 		func() {

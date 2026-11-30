@@ -68,3 +68,20 @@ func TestHostReportIsAShortReadOnlyScriptWord(t *testing.T) {
 		t.Errorf("host_report is cheap enough to run every tick; a timeout of %v says otherwise", p.Timeout)
 	}
 }
+
+// A hundred sites' largest answer outgrows the ordinary 64 KiB, and a report
+// cut by the cap is no report at all (the plane reads it as not measured), so
+// host_report hands back up to ReportOutputBytes and an ordinary script does not.
+func TestHostReportKeepsTheReportCeiling(t *testing.T) {
+	p, _ := Lookup("host_report")
+	if p.Script.OutputBytes != ReportOutputBytes || p.Script.outputCap() != ReportOutputBytes {
+		t.Fatalf("host_report hands back %d bytes, want ReportOutputBytes (%d)", p.Script.outputCap(), ReportOutputBytes)
+	}
+	if (&ScriptSpec{}).outputCap() != MaxScriptOutputBytes {
+		t.Fatalf("a script that declares no ceiling must keep MaxScriptOutputBytes (%d)", MaxScriptOutputBytes)
+	}
+	report := make([]byte, 92*1024)
+	if text, dropped := capOutput(report, p.Script.outputCap()); dropped || len(text) != len(report) {
+		t.Fatalf("a 92 KiB report must arrive whole under host_report's ceiling")
+	}
+}

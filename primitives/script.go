@@ -42,6 +42,16 @@ const processGroupWaitDelay = 5 * time.Second
 // chatty script's result is refused at the far end and lost.
 const MaxScriptOutputBytes = 64 * 1024
 
+// ReportOutputBytes is the ceiling for a report whose script bounds every part
+// of what it prints and whose largest answer has outgrown MaxScriptOutputBytes:
+// host_report, whose hundred sites at the longest name, every figure a number
+// and each one failing its code check, come to some 91 KiB. A word declares it
+// as its Script.OutputBytes. Doubled, the most JSON escaping can make of a
+// report that prints JSON, it stays under agentMaxResultBody with room for
+// the envelope, and the log is shed before the data when it would not: the
+// main package's report_output_cap_test.go holds that sum.
+const ReportOutputBytes = 112 * 1024
+
 // ScriptSpec is a fixed argv template. The interpreter and the script are
 // chosen at compile time; the only thing a job supplies is the values for the
 // named parameter slots, each of which has already been validated against the
@@ -142,6 +152,19 @@ type ScriptSpec struct {
 	// that release's manifest like any other. Only a word that installs from
 	// a release sets it (site_install).
 	Release func(ctx context.Context, env *ExecEnv, params Params) (version string, err error)
+
+	// OutputBytes is what the script may hand back: 0 for MaxScriptOutputBytes,
+	// or ReportOutputBytes for a report whose script bounds all it prints.
+	// Two sizes, not a dial; Register refuses any other value.
+	OutputBytes int
+}
+
+// outputCap is the byte ceiling on this script's output.
+func (s *ScriptSpec) outputCap() int {
+	if s.OutputBytes == ReportOutputBytes {
+		return ReportOutputBytes
+	}
+	return MaxScriptOutputBytes
 }
 
 // runScriptPrimitive verifies the script against the signed release manifest,
@@ -300,7 +323,7 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 	cmd.Stderr = &out
 	runErr := cmd.Run()
 
-	text, dropped := capOutput(out.Bytes(), MaxScriptOutputBytes)
+	text, dropped := capOutput(out.Bytes(), p.Script.outputCap())
 	// Redaction happens HERE, on the node, before the bytes are anywhere a
 	// caller can see them: not in the result the plane posts, not in the agent
 	// log, not in an error. The cap is applied first so the redactor's cost is

@@ -58,8 +58,8 @@ import "time"
 //   - Flood the plane. Every list is capped in the script (20 units, 20 jails),
 //     every string is capped, a fact the script cannot read is the string
 //     "unknown" for that key and never an error for the whole report, and the
-//     framework's 64 KiB output cap sits above all of it as a backstop that is
-//     never the thing that bounds the answer.
+//     framework's output cap (ReportOutputBytes, 112 KiB) sits above all of it
+//     as a backstop that is never the thing that bounds the answer.
 //
 // OBSERVE, and that classification is doing real work: a node whose policy
 // accepts only observe words has to be able to trust that this one writes
@@ -90,6 +90,12 @@ func init() {
 			// use for.
 			Args:      nil,
 			StdinFrom: nil,
+
+			// A hundred sites outgrow the ordinary 64 KiB: their largest
+			// answer, every figure a number and each site failing its code
+			// check, is some 91 KiB (the platform's host_report_gate holds it
+			// under this ceiling with 4 KiB to spare).
+			OutputBytes: ReportOutputBytes,
 		},
 
 		// Short. Every read the script makes is local and answers in

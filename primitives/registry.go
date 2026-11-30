@@ -226,6 +226,12 @@ func Register(p Primitive) {
 		panic(fmt.Sprintf("primitives: primitive %q declares params ceiling %d; only 0 (MaxParamsBytes) or ChainParamsBytes",
 			p.Name, p.ParamsBytes))
 	}
+	// The same for what a script may hand back: an ordinary script, or a
+	// report whose script bounds everything it prints.
+	if p.Script != nil && p.Script.OutputBytes != 0 && p.Script.OutputBytes != ReportOutputBytes {
+		panic(fmt.Sprintf("primitives: primitive %q declares output ceiling %d; only 0 (MaxScriptOutputBytes) or ReportOutputBytes",
+			p.Name, p.Script.OutputBytes))
+	}
 	// A destructive primitive that cannot describe itself is one no operator
 	// could meaningfully approve, and approving it anyway would make the
 	// approval a formality. A panic at process start rather than a refusal at
