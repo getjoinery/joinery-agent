@@ -21,6 +21,9 @@ const recoveryKeyCheckInterval = time.Minute
 type RecoveryKeyWatcher struct {
 	store approvalStore
 	pin   recoveryKeyPinner
+	// database is the site's database name, stamped on root's record so the
+	// site applies it to that database alone.
+	database string
 	// now and the withdrawn check are the gate's; tests set them.
 	now func() time.Time
 }
@@ -42,6 +45,24 @@ func (w *RecoveryKeyWatcher) Run(ctx context.Context) {
 // tick is one comparison, and the confirmation it asks for when the key has
 // changed. It blocks while a confirmation waits.
 func (w *RecoveryKeyWatcher) tick(ctx context.Context) error {
+	path := w.pin.where()
+	pin, err := LoadRecoveryKeyPin(path)
+	if err != nil {
+		return fmt.Errorf("root's record is unusable, so approvals refuse: %v", err)
+	}
+	// The folder is opened to the site on every tick, record or not, so the
+	// site never reads "cannot look" for a current agent (reviewer2 W1). A
+	// record from before the site sealed its backups to it is 0600, and names
+	// no database: put right whatever the site's key is doing, or a site
+	// mid-rotation (key unproven) would make no backup at all.
+	if err := openRecoveryKeyPin(path); err != nil {
+		log.Printf("recovery key: root's record could not be made readable by the site: %v", err)
+	}
+	if pin != nil {
+		if err := stampRecoveryKeyPinDatabase(path, pin, w.database); err != nil {
+			log.Printf("recovery key: root's record could not be given the site's database name: %v", err)
+		}
+	}
 	site := &SettingsApproval{store: w.store, scope: restoreScope}
 	raw, err := site.provenRecoveryKey()
 	if err != nil {
@@ -49,13 +70,8 @@ func (w *RecoveryKeyWatcher) tick(ctx context.Context) error {
 		// refuses on its own until there is one.
 		return nil
 	}
-	path := w.pin.where()
-	pin, err := LoadRecoveryKeyPin(path)
-	if err != nil {
-		return fmt.Errorf("root's record is unusable, so approvals refuse: %v", err)
-	}
 	if pin == nil {
-		if _, err := pinRecoveryKey(path, raw, pinFirstSeen); err != nil {
+		if _, err := pinRecoveryKey(path, raw, pinFirstSeen, w.database); err != nil {
 			return err
 		}
 		log.Printf("recovery key: recorded this site's key (%s) as root's own", shortFingerprint(recoveryKeyFingerprint(raw)))
@@ -109,7 +125,7 @@ func (w *RecoveryKeyWatcher) tick(ctx context.Context) error {
 	}
 	pin = now
 	if err == nil {
-		if _, err := pinRecoveryKey(path, raw, pinConfirmed); err != nil {
+		if _, err := pinRecoveryKey(path, raw, pinConfirmed, w.database); err != nil {
 			return err
 		}
 		log.Printf("recovery key: the change to %s was confirmed with the previous key; recorded", shortFingerprint(fpr))
@@ -175,7 +191,7 @@ func cliRecoveryKey(args []string) int {
 	if siteErr != nil {
 		return cliError("there is no proven key on the site to accept")
 	}
-	if _, err := pinRecoveryKey(path, raw, pinAcceptedAsRoot); err != nil {
+	if _, err := pinRecoveryKey(path, raw, pinAcceptedAsRoot, cfg.DBName); err != nil {
 		return cliError("%v", err)
 	}
 	fmt.Printf("Recorded %s. Restores and copies of this site are approved with it from now on.\n", shortFingerprint(recoveryKeyFingerprint(raw)))

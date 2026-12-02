@@ -19,6 +19,14 @@ package main
 // `joinery-agent recovery-key accept` when the previous key is lost. A web
 // compromise can make restores wait; it cannot make one run.
 //
+// The site seals its backups to this record too (BackupRecoveryKey::public_key()
+// reads it), so a key the web tier wrote into its settings is never one a
+// backup is sealed to: otherwise a web compromise could put in its own key,
+// point this agent at a management node it runs, and be sent a backup holding
+// the site's config, secret_box_key included. The record holds a public key
+// and fingerprints only, so it is readable by everyone (0644) and written by
+// root alone, in /etc/joinery-agent, which only root can write.
+//
 // A removal of a container site (decommission_site) is approved with that
 // site's own key, read by the host from the site's database, and is not held
 // to a record here: the most a compromise of that site's web tier gains is the
@@ -67,6 +75,10 @@ type RecoveryKeyPin struct {
 	// (declineQuiet), so a decline is an answer and not a wedge.
 	DeclinedFingerprint string `json:"declined_fingerprint,omitempty"`
 	DeclinedTime        string `json:"declined_time,omitempty"`
+	// Database names the site database the key is this site's for, so the
+	// site applies the record to that database alone (not its test database,
+	// nor another database on the same machine). Stamped by the watcher.
+	Database string `json:"database,omitempty"`
 }
 
 // declineQuiet is how long a declined key is not asked about again.
@@ -122,8 +134,8 @@ func LoadRecoveryKeyPin(path string) (*RecoveryKeyPin, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a regular file", path)
 	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return nil, fmt.Errorf("%s is open beyond its owner (mode %04o); something other than root could have written it", path, perm)
+	if perm := info.Mode().Perm(); perm&0o022 != 0 {
+		return nil, fmt.Errorf("%s is writable beyond its owner (mode %04o); something other than root could have written it", path, perm)
 	}
 	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
 		return nil, fmt.Errorf("%s is owned by uid %d, not by this agent's user", path, st.Uid)
@@ -142,13 +154,17 @@ func LoadRecoveryKeyPin(path string) (*RecoveryKeyPin, error) {
 	return &p, nil
 }
 
-// writeRecoveryKeyPin replaces the record in one rename, 0600.
+// recoveryKeyPinMode is the record's mode: readable by the site, which seals
+// its backups to it, and writable by root alone.
+const recoveryKeyPinMode = 0o644
+
+// writeRecoveryKeyPin replaces the record in one rename, at recoveryKeyPinMode.
 func writeRecoveryKeyPin(path string, p *RecoveryKeyPin) error {
 	body, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".recovery_key.*")
@@ -156,7 +172,7 @@ func writeRecoveryKeyPin(path string, p *RecoveryKeyPin) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
+	if err := tmp.Chmod(recoveryKeyPinMode); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -174,13 +190,54 @@ func writeRecoveryKeyPin(path string, p *RecoveryKeyPin) error {
 	return os.Rename(tmp.Name(), path)
 }
 
+// openRecoveryKeyPin makes a record written before the site sealed its backups
+// to it (0600) readable by the site, and its folder enterable: install_agent.sh
+// makes the folder with root's umask, which may be 0700 or 0750, and a record
+// the site cannot reach makes it refuse every backup. Only a regular file, and
+// a folder, this agent's user owns with no write bit beyond its owner, is touched.
+func openRecoveryKeyPin(path string) error {
+	if dir, err := os.Lstat(filepath.Dir(path)); err == nil && dir.IsDir() {
+		if st, ok := dir.Sys().(*syscall.Stat_t); ok && int(st.Uid) == os.Geteuid() {
+			if perm := dir.Mode().Perm(); perm&0o022 == 0 && perm&0o005 != 0o005 {
+				if err := os.Chmod(filepath.Dir(path), perm|0o055); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() {
+		return nil
+	}
+	if perm := info.Mode().Perm(); perm&0o022 == 0 && perm != recoveryKeyPinMode {
+		return os.Chmod(path, recoveryKeyPinMode)
+	}
+	return nil
+}
+
+// stampRecoveryKeyPinDatabase names the site's database on a record that does
+// not name one yet.
+func stampRecoveryKeyPinDatabase(path string, pin *RecoveryKeyPin, database string) error {
+	if pin == nil || database == "" || pin.Database != "" {
+		return nil
+	}
+	pin.Database = database
+	return writeRecoveryKeyPin(path, pin)
+}
+
 // pinRecoveryKey records raw as this site's key.
-func pinRecoveryKey(path string, raw []byte, how string) (*RecoveryKeyPin, error) {
+// database names the site database the key is for; every record written from
+// 1.142.0 on names one (empty only where the caller cannot know it).
+func pinRecoveryKey(path string, raw []byte, how string, database string) (*RecoveryKeyPin, error) {
 	p := &RecoveryKeyPin{
 		PublicKey:   base64.StdEncoding.EncodeToString(raw),
 		Fingerprint: recoveryKeyFingerprint(raw),
 		PinnedTime:  time.Now().UTC().Format("2006-01-02 15:04:05"),
 		How:         how,
+		Database:    database,
 	}
 	if err := writeRecoveryKeyPin(path, p); err != nil {
 		return nil, fmt.Errorf("root's record of the recovery key could not be written to %s: %v", path, err)
@@ -192,6 +249,8 @@ func pinRecoveryKey(path string, raw []byte, how string) (*RecoveryKeyPin, error
 // the real path.
 type recoveryKeyPinner struct {
 	path string
+	// database is the site's database name, written on a record this makes.
+	database string
 }
 
 func (r recoveryKeyPinner) where() string {
@@ -212,7 +271,7 @@ func (r recoveryKeyPinner) recipient(siteKey []byte) ([]byte, error) {
 			"against it: %v. Fix or remove the file as root, then run joinery-agent recovery-key accept", err)
 	}
 	if pin == nil {
-		pin, err = pinRecoveryKey(path, siteKey, pinFirstSeen)
+		pin, err = pinRecoveryKey(path, siteKey, pinFirstSeen, r.database)
 		if err != nil {
 			return nil, err
 		}

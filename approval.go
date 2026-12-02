@@ -210,7 +210,7 @@ func NewExportApproval(db *DB) *SettingsApproval {
 	if db == nil {
 		return &SettingsApproval{scope: exportScope}
 	}
-	return &SettingsApproval{store: dbSettings{db: db}, scope: exportScope, pin: &recoveryKeyPinner{}}
+	return &SettingsApproval{store: dbSettings{db: db}, scope: exportScope, pin: &recoveryKeyPinner{database: db.Name()}}
 }
 
 // SettingsApproval asks an operator to approve a destructive job through a
@@ -248,7 +248,7 @@ func NewSettingsApproval(db *DB) *SettingsApproval {
 	if db == nil {
 		return &SettingsApproval{scope: restoreScope}
 	}
-	return &SettingsApproval{store: dbSettings{db: db}, scope: restoreScope, pin: &recoveryKeyPinner{}}
+	return &SettingsApproval{store: dbSettings{db: db}, scope: restoreScope, pin: &recoveryKeyPinner{database: db.Name()}}
 }
 
 // newScopedApproval builds the gate over an explicit store and scope — the

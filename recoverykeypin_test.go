@@ -75,8 +75,9 @@ func requireOnce(gate *SettingsApproval) error {
 	return gate.Require(ctx, 4242, testStatement())
 }
 
-// The first proven key is root's from then on: recorded 0600, and the
-// restore is approved with it.
+// The first proven key is root's from then on: recorded 0644 (the site reads it
+// to seal its backups; only root can write it), and the restore is approved
+// with it.
 func TestTheFirstProvenKeyIsRecordedAndApprovesWithIt(t *testing.T) {
 	path := pinPath(t)
 	secret, public := newRecoveryKey(t)
@@ -91,8 +92,8 @@ func TestTheFirstProvenKeyIsRecordedAndApprovesWithIt(t *testing.T) {
 	if err != nil || pin == nil || pin.Fingerprint != recoveryKeyFingerprint(public) || pin.How != pinFirstSeen {
 		t.Fatalf("the key was not recorded: %+v, %v", pin, err)
 	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
-		t.Errorf("root's record is mode %04o, want 0600", info.Mode().Perm())
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o644 {
+		t.Errorf("root's record is mode %04o, want 0644", info.Mode().Perm())
 	}
 }
 
@@ -101,7 +102,7 @@ func TestTheFirstProvenKeyIsRecordedAndApprovesWithIt(t *testing.T) {
 func TestAKeyTheWebTierSwappedInApprovesNothing(t *testing.T) {
 	path := pinPath(t)
 	_, operator := newRecoveryKey(t)
-	if _, err := pinRecoveryKey(path, operator, pinFirstSeen); err != nil {
+	if _, err := pinRecoveryKey(path, operator, pinFirstSeen, ""); err != nil {
 		t.Fatal(err)
 	}
 	attackerSecret, attacker := newRecoveryKey(t)
@@ -124,7 +125,7 @@ func TestAChangedKeyIsRecordedOnlyWhenThePreviousKeyConfirmsIt(t *testing.T) {
 	path := pinPath(t)
 	oldSecret, old := newRecoveryKey(t)
 	newSecret, fresh := newRecoveryKey(t)
-	if _, err := pinRecoveryKey(path, old, pinFirstSeen); err != nil {
+	if _, err := pinRecoveryKey(path, old, pinFirstSeen, ""); err != nil {
 		t.Fatal(err)
 	}
 	store := newFakeSettings(nil)
@@ -160,7 +161,7 @@ func TestADeclinedChangeIsNotAskedAgain(t *testing.T) {
 	path := pinPath(t)
 	oldSecret, old := newRecoveryKey(t)
 	_, fresh := newRecoveryKey(t)
-	if _, err := pinRecoveryKey(path, old, pinFirstSeen); err != nil {
+	if _, err := pinRecoveryKey(path, old, pinFirstSeen, ""); err != nil {
 		t.Fatal(err)
 	}
 	store := newFakeSettings(nil)
@@ -214,24 +215,56 @@ func TestTheWatcherRecordsTheFirstProvenKeyOnly(t *testing.T) {
 	if pin, _ := LoadRecoveryKeyPin(path); pin == nil || pin.Fingerprint != recoveryKeyFingerprint(public) {
 		t.Fatal("the first proven key was not recorded")
 	}
+	// A record from before the site read it (0600) is opened to the site.
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o644 {
+		t.Errorf("an old 0600 record is mode %04o after a tick, want 0644", info.Mode().Perm())
+	}
+	// It is given the site's database name, so the site applies it to that
+	// database alone; a record that names one keeps it.
+	w.database = "sitedb"
+	if err := w.tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if pin, _ := LoadRecoveryKeyPin(path); pin == nil || pin.Database != "sitedb" {
+		t.Fatalf("the record was not given the site's database: %+v", pin)
+	}
+	w.database = "other"
+	if err := w.tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if pin, _ := LoadRecoveryKeyPin(path); pin == nil || pin.Database != "sitedb" {
+		t.Fatalf("a record that names its database must keep it: %+v", pin)
+	}
 }
 
 // A record anyone else could have written is no record: approvals refuse.
+// Readable by others is fine (a public key); writable by them is not.
 func TestARecordOpenBeyondItsOwnerRefuses(t *testing.T) {
 	path := pinPath(t)
 	secret, public := newRecoveryKey(t)
-	if _, err := pinRecoveryKey(path, public, pinFirstSeen); err != nil {
+	if _, err := pinRecoveryKey(path, public, pinFirstSeen, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(path, 0o644); err != nil {
-		t.Fatal(err)
+	if pin, err := LoadRecoveryKeyPin(path); err != nil || pin == nil {
+		t.Fatalf("a record readable by others must load: %v", err)
 	}
-	store := newFakeSettings(nil)
-	proveOnSite(store, public)
-	answerWith(t, store, restoreScope, secret, false)
-	err := requireOnce(&SettingsApproval{store: store, pin: &recoveryKeyPinner{path: path}})
-	if err == nil || !strings.Contains(err.Error(), "unusable") {
-		t.Fatalf("a record open beyond its owner must refuse, got %v", err)
+	for _, mode := range []os.FileMode{0o664, 0o646} {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		store := newFakeSettings(nil)
+		proveOnSite(store, public)
+		answerWith(t, store, restoreScope, secret, false)
+		err := requireOnce(&SettingsApproval{store: store, pin: &recoveryKeyPinner{path: path}})
+		if err == nil || !strings.Contains(err.Error(), "unusable") {
+			t.Fatalf("a record writable beyond its owner (%04o) must refuse, got %v", mode, err)
+		}
 	}
 	// And a record whose key and fingerprint disagree.
 	pin := &RecoveryKeyPin{PublicKey: base64.StdEncoding.EncodeToString(public), Fingerprint: strings.Repeat("0", 64)}
@@ -261,7 +294,7 @@ func TestADeclineAfterRootAcceptedLeavesRootsRecord(t *testing.T) {
 	path := pinPath(t)
 	_, old := newRecoveryKey(t)
 	_, fresh := newRecoveryKey(t)
-	if _, err := pinRecoveryKey(path, old, pinFirstSeen); err != nil {
+	if _, err := pinRecoveryKey(path, old, pinFirstSeen, ""); err != nil {
 		t.Fatal(err)
 	}
 	store := newFakeSettings(nil)
@@ -275,7 +308,7 @@ func TestADeclineAfterRootAcceptedLeavesRootsRecord(t *testing.T) {
 		// Root runs recovery-key accept while the box is open; then someone
 		// declines the box.
 		time.Sleep(1100 * time.Millisecond) // a different PinnedTime second
-		if _, err := pinRecoveryKey(path, fresh, pinAcceptedAsRoot); err != nil {
+		if _, err := pinRecoveryKey(path, fresh, pinAcceptedAsRoot, ""); err != nil {
 			t.Error(err)
 		}
 		body, _ := json.Marshal(approvalAnswer{JobID: req.JobID, Declined: true})
@@ -296,7 +329,7 @@ func TestADeclineIsAskedAgainAfterADay(t *testing.T) {
 	path := pinPath(t)
 	_, old := newRecoveryKey(t)
 	_, fresh := newRecoveryKey(t)
-	pin, err := pinRecoveryKey(path, old, pinFirstSeen)
+	pin, err := pinRecoveryKey(path, old, pinFirstSeen, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +364,7 @@ func TestTheRecordIsReportedByFingerprint(t *testing.T) {
 	if rec := reportRecoveryKeyRecord(store, path); rec["recorded"] != false || rec["site_fingerprint"] != recoveryKeyFingerprint(old) {
 		t.Fatalf("with no record: %v", rec)
 	}
-	if _, err := pinRecoveryKey(path, old, pinFirstSeen); err != nil {
+	if _, err := pinRecoveryKey(path, old, pinFirstSeen, ""); err != nil {
 		t.Fatal(err)
 	}
 	if rec := reportRecoveryKeyRecord(store, path); rec["matches"] != true || rec["how"] != pinFirstSeen {
@@ -345,5 +378,65 @@ func TestTheRecordIsReportedByFingerprint(t *testing.T) {
 	body, _ := json.Marshal(rec)
 	if strings.Contains(string(body), base64.StdEncoding.EncodeToString(old)) {
 		t.Error("the report carries the key, not only its fingerprint")
+	}
+}
+
+// Every record the watcher makes names the site's database at once, and a
+// record the site cannot reach (an old 0600 one, or a folder root's umask made
+// 0700) is opened to it on every tick, whatever the site's key is doing.
+func TestTheRecordIsReachableAndNamesItsDatabase(t *testing.T) {
+	path := pinPath(t)
+	store := newFakeSettings(nil)
+	_, public := newRecoveryKey(t)
+	proveOnSite(store, public)
+	w := &RecoveryKeyWatcher{store: store, pin: recoveryKeyPinner{path: path}, database: "sitedb"}
+	if err := w.tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if pin, _ := LoadRecoveryKeyPin(path); pin == nil || pin.Database != "sitedb" {
+		t.Fatalf("a new record must name the site's database: %+v", pin)
+	}
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The site's key is mid-rotation: saved, not proven.
+	_, next := newRecoveryKey(t)
+	store.Write(settingRecoveryPublicKey, base64.StdEncoding.EncodeToString(next))
+	if err := w.tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(dir); info.Mode().Perm()&0o005 != 0o005 {
+		t.Errorf("the record's folder is mode %04o after a tick; the site cannot enter it", info.Mode().Perm())
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o644 {
+		t.Errorf("the record is mode %04o after a tick with an unproven site key, want 0644", info.Mode().Perm())
+	}
+	// A restore approval that records the first key names the database too.
+	other := pinPath(t)
+	if _, err := (recoveryKeyPinner{path: other, database: "sitedb"}).recipient(public); err != nil {
+		t.Fatal(err)
+	}
+	if pin, _ := LoadRecoveryKeyPin(other); pin == nil || pin.Database != "sitedb" {
+		t.Fatalf("a record an approval makes must name the database: %+v", pin)
+	}
+}
+
+// With no record yet, the folder is opened to the site all the same.
+func TestTheFolderIsOpenedBeforeAnyRecord(t *testing.T) {
+	path := pinPath(t)
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w := &RecoveryKeyWatcher{store: newFakeSettings(nil), pin: recoveryKeyPinner{path: path}, database: "sitedb"}
+	if err := w.tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(dir); info.Mode().Perm()&0o005 != 0o005 {
+		t.Errorf("the record's folder is mode %04o with no record yet; the site cannot enter it", info.Mode().Perm())
 	}
 }

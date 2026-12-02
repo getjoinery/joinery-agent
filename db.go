@@ -91,6 +91,14 @@ func (d *DB) diagnose(err error) error {
 	return fmt.Errorf("could not connect to database: %w", err)
 }
 
+// Name is the site database's name, as the site's config gives it.
+func (d *DB) Name() string {
+	if d == nil || d.cfg == nil {
+		return ""
+	}
+	return d.cfg.DBName
+}
+
 func (d *DB) Close() error {
 	return d.conn.Close()
 }
