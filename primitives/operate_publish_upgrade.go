@@ -45,6 +45,9 @@ func init() {
 			// root's manifest, which covers every plugin file, before it runs.
 			ScriptPath: publishScript,
 			Args:       []string{"{version}", "{notes}"},
+			// The publisher signs its own next release, so an edit to it
+			// would otherwise need a publish from a shell (signed_copy.go).
+			KeepSignedCopy: true,
 		},
 		// A publish gates on the deploy-tier tests, cross-compiles the agent
 		// for two architectures when its source moved, builds the relay

@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"os/user"
@@ -70,6 +71,12 @@ type ScriptSpec struct {
 	// against ExecEnv.SiteRoot. This is the file verified against the signed
 	// release manifest before anything runs.
 	ScriptPath string
+
+	// KeepSignedCopy: keep the script's bytes each time they verify, and on a
+	// source checkout run that kept, re-verified copy when the file on disk has
+	// been edited since it was signed (signed_copy.go). Only a script that signs
+	// its own next release needs this: the publisher.
+	KeepSignedCopy bool
 
 	// Args is the fixed argument template. An element of the form "{param}"
 	// is replaced by that validated parameter's value; every other element is
@@ -206,7 +213,26 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 	}
 
 	scriptPath := filepath.Join(root, filepath.FromSlash(p.Script.ScriptPath))
-	if err := verifier.Verify(scriptPath); err != nil {
+	ranSignedCopy := ""
+	verifyErr := verifier.Verify(scriptPath)
+	if p.Script.KeepSignedCopy && p.Script.Release == nil {
+		if verifyErr == nil {
+			if err := keepSignedCopy(scriptPath, p.Script.ScriptPath); err != nil {
+				log.Printf("primitive %s: could not keep a copy of the signed %s: %v", p.Name, p.Script.ScriptPath, err)
+			}
+		} else if IsSourceCheckout(root) {
+			var missing *NotInManifestError
+			if !errors.As(verifyErr, &missing) {
+				copyPath, err := signedCopyFor(verifier, root, p.Script.ScriptPath)
+				if err != nil {
+					return nil, refusedf("primitive %q refused: %v; and the signed copy cannot stand in: %v", p.Name, verifyErr, err)
+				}
+				ranSignedCopy = verifyErr.Error()
+				scriptPath, verifyErr = copyPath, nil
+			}
+		}
+	}
+	if err := verifyErr; err != nil {
 		// A script the support bundle does not carry is a primitive that has
 		// no meaning on a machine with no site — the bundle lists the host
 		// installers and nothing that reads a site's config or database. That
@@ -331,9 +357,16 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 	if p.Script.Redact {
 		text = redact.Text(text)
 	}
+	if ranSignedCopy != "" {
+		text = "Ran the signed copy of " + p.Script.ScriptPath + ", because the file on disk has been edited since it was signed (" +
+			ranSignedCopy + "). The release this builds carries the edited file, which runs from the next publish on.\n\n" + text
+	}
 	result := map[string]interface{}{
 		"output":       text,
 		"output_bytes": out.Len(),
+	}
+	if ranSignedCopy != "" {
+		result["ran_signed_copy"] = true
 	}
 	if dropped {
 		result["output_truncated"] = true

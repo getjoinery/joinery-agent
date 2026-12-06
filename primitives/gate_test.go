@@ -368,6 +368,8 @@ var pinnedVocabulary = map[string]Class{
 	// site's fleet-service credentials, retiring an SSH session
 	// (specs/ssh_single_bootstrap.md).
 	"fleet_enroll": ClassOperate,
+	// Points the site at the management node it is enrolled with; no parameters.
+	"follow_plane_upgrade_source": ClassOperate,
 
 	// The hosted tier's two, and they are the same shape as the three above for
 	// the same reason: each writes SETTINGS, and what bounds it is that the
