@@ -94,13 +94,13 @@ func TestRebootIsNeverAnObserveWord(t *testing.T) {
 // check_status carries the site's plugins from plg_plugins: name, the
 // version its recorded plugin.json gives, switched on or not, and its status.
 func TestCollectPluginsReadsTheRegistry(t *testing.T) {
-	cols := []string{"plg_name", "plg_active", "plg_status", "plg_metadata"}
+	cols := []string{"plg_name", "plg_active", "plg_status", "plg_metadata", "has_id", "installed"}
 	provider := fakeDB(map[string]fakeRows{
 		"FROM plg_plugins": {columns: cols, rows: [][]driver.Value{
-			{"mailbox", int64(1), "active", `{"name":"Mailbox","version":"1.143.0","depends":{"store":">=1.0.0"}}`},
-			{"bookings", int64(0), "inactive", `{"version":"1.3.1"}`},
-			{"odd<name>", nil, nil, `{"version":"1.0\"; rm -rf /"}`},
-			{"broken", int64(1), "error", `{not json`},
+			{"mailbox", int64(1), "active", `{"name":"Mailbox","version":"1.143.0","depends":{"store":">=1.0.0"}}`, true, true},
+			{"bookings", int64(0), "inactive", `{"version":"1.3.1"}`, false, true},
+			{"odd<name>", nil, nil, `{"version":"1.0\"; rm -rf /"}`, nil, nil},
+			{"broken", int64(1), "error", `{not json`, false, false},
 		}},
 	}, nil)
 	db, err := provider()
@@ -122,6 +122,22 @@ func TestCollectPluginsReadsTheRegistry(t *testing.T) {
 	}
 	if got[2]["name"] != "oddname" || got[2]["active"] != false || got[2]["version"] != "1.0rm-rf" {
 		t.Errorf("names and versions must be reduced to a safe set: %v", got[2])
+	}
+	if got[0]["has_install_id"] != true || got[0]["installed"] != true {
+		t.Errorf("an installed plugin with an id reads as both: %v", got[0])
+	}
+	if got[1]["has_install_id"] != false || got[1]["installed"] != true {
+		t.Errorf("an installed plugin without an id must stay listed, has_install_id false: %v", got[1])
+	}
+	if got[2]["has_install_id"] != false || got[2]["installed"] != false {
+		t.Errorf("NULL booleans read as false, and the row is kept: %v", got[2])
+	}
+	for _, p := range got {
+		for k := range p {
+			if k == "install_id" || k == "plg_install_id" {
+				t.Fatalf("the install id itself must never be reported: %v", p)
+			}
+		}
 	}
 	if got[3]["version"] != "" {
 		t.Errorf("metadata that is not JSON gives no version, not a guess: %v", got[3])
@@ -258,5 +274,30 @@ func TestMailTestSendTakesOnlyADomain(t *testing.T) {
 	}
 	if p.Script == nil || p.Script.ScriptPath != mailTestSendScript || !p.Script.AsSiteUser || p.Script.StdinFrom != nil {
 		t.Error("mail_test_send runs its one script as the web user, with no stdin")
+	}
+}
+
+// check_status reports the platform's step counters from a compiled list,
+// reduced to a safe word; a setting never written is left out.
+func TestCollectStampsReadsCompiledSettingsOnly(t *testing.T) {
+	db, err := fakeDB(settingAnswer("5"), nil)()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := collectStamps(context.Background(), db)
+	if got["plugin_address_moves_done"] != "5" || len(got) != len(stampSettings) {
+		t.Fatalf("want the stamp 5, got %v", got)
+	}
+	db, _ = fakeDB(settingAnswer("5; drop table x -- and more"), nil)()
+	if v := collectStamps(context.Background(), db)["plugin_address_moves_done"]; v != "5droptab" {
+		t.Errorf("a stamp is reduced to 8 safe characters, got %v", v)
+	}
+	db, _ = fakeDB(settingAnswer(""), nil)()
+	if got := collectStamps(context.Background(), db); len(got) != 0 {
+		t.Errorf("an empty stamp is absent, not a value: %v", got)
+	}
+	db, _ = fakeDB(map[string]fakeRows{}, nil)()
+	if got := collectStamps(context.Background(), db); len(got) != 0 {
+		t.Errorf("a missing setting is absent: %v", got)
 	}
 }

@@ -388,6 +388,13 @@ func collectDatabase(ctx context.Context, env *ExecEnv, result map[string]interf
 		}
 	}
 
+	// How far the platform's own one-time steps have run, from a compiled
+	// list of settings the platform writes (never operator input). A setting
+	// never written is left out, so it reads as absent, like an older agent.
+	if stamps := collectStamps(ctx, db); len(stamps) > 0 {
+		result["stamps"] = stamps
+	}
+
 	// The site's plugins as its own registry records them: name, version,
 	// switched on or not, and the lifecycle note. Read, not guessed from an
 	// apply's transcript (the running list, 2026-09-17).
@@ -446,12 +453,15 @@ const pluginMetadataMax = 256 * 1024
 
 // collectPlugins reads plg_plugins: each plugin not uninstalled, by name, with
 // the version its recorded plugin.json gives, whether it is switched on (the
-// flag the site's loaders read), and plg_status. Every string is reduced to a
+// flag the site's loaders read), plg_status, whether it holds an install id
+// and whether it is installed (booleans only). Every string is reduced to a
 // safe character set and capped. False when the table cannot be read, which
 // the plane reads as "not measured", never as a site with no plugins.
 func collectPlugins(ctx context.Context, db *sql.DB) ([]map[string]interface{}, bool) {
 	rows, err := db.QueryContext(ctx,
-		"SELECT plg_name, plg_active, plg_status, plg_metadata FROM plg_plugins "+
+		"SELECT plg_name, plg_active, plg_status, plg_metadata, "+
+			"COALESCE(plg_install_id ~ '^[0-9a-f]{32}$', false), "+
+			"(plg_installed_time IS NOT NULL AND plg_uninstalled_time IS NULL) FROM plg_plugins "+
 			"WHERE plg_status IS DISTINCT FROM 'uninstalled' ORDER BY plg_name LIMIT 100")
 	if err != nil {
 		return nil, false
@@ -462,7 +472,8 @@ func collectPlugins(ctx context.Context, db *sql.DB) ([]map[string]interface{}, 
 		var name string
 		var active sql.NullInt64
 		var status, metadata sql.NullString
-		if err := rows.Scan(&name, &active, &status, &metadata); err != nil {
+		var hasID, installed sql.NullBool
+		if err := rows.Scan(&name, &active, &status, &metadata, &hasID, &installed); err != nil {
 			continue
 		}
 		name = safeWord(name, 64)
@@ -483,9 +494,37 @@ func collectPlugins(ctx context.Context, db *sql.DB) ([]map[string]interface{}, 
 			"version": version,
 			"active":  pluginActive(active),
 			"status":  safeWord(status.String, 20),
+			// Whether the site minted this plugin's install id, never the id:
+			// PluginRemoval matches a removal request against it and a
+			// sandboxed plugin's file reach is scoped by it, so the value
+			// stays in the database and only the yes or no crosses.
+			"has_install_id": hasID.Valid && hasID.Bool,
+			"installed":      installed.Valid && installed.Bool,
 		})
 	}
 	return out, rows.Err() == nil
+}
+
+// stampSettings are the step counters check_status reports under stamps.
+// Each is a number or short word the platform writes when a one-time step
+// finishes. Compiled: nothing on the wire adds a name.
+var stampSettings = []string{"plugin_address_moves_done"}
+
+// collectStamps reads each stamp setting that exists and is non-empty,
+// reduced to a safe word of at most 8 characters.
+func collectStamps(ctx context.Context, db *sql.DB) map[string]interface{} {
+	out := map[string]interface{}{}
+	for _, name := range stampSettings {
+		var v sql.NullString
+		if err := db.QueryRowContext(ctx,
+			"SELECT stg_value FROM stg_settings WHERE stg_name = $1", name).Scan(&v); err != nil || !v.Valid {
+			continue
+		}
+		if w := safeWord(v.String, 8); w != "" {
+			out[name] = w
+		}
+	}
+	return out
 }
 
 // safeWord keeps a name, version or status word to [A-Za-z0-9._+-], capped.
