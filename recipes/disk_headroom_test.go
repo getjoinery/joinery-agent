@@ -185,3 +185,47 @@ func TestDiskHeadroomHoldsTheDockerPoolToTheFloor(t *testing.T) {
 		t.Errorf("no pool (\"none\") is the root disk's verdict alone, got %v", v)
 	}
 }
+
+// A bare-metal server's data root says what its root disk keeps
+// (root_keeps_bytes): that root disk's floor is 1 GiB and no share of its
+// size. Any other root disk keeps the disk's own rule. A small data root's
+// byte floor is a quarter of its size.
+func TestDiskHeadroomBesideADataRoot(t *testing.T) {
+	const gib = 1024 * 1024 * 1024
+	with := func(rootAvail, rootTotal, poolAvail, poolTotal, keeps uint64) map[string]interface{} {
+		raw, _ := json.Marshal(map[string]interface{}{
+			"disk":      map[string]interface{}{"avail_bytes": rootAvail, "total_bytes": rootTotal},
+			"disk_pool": map[string]interface{}{"avail_bytes": poolAvail, "total_bytes": poolTotal, "root_keeps_bytes": keeps},
+		})
+		return map[string]interface{}{"output": string(raw)}
+	}
+	cases := []struct {
+		label                                           string
+		rootAvail, rootTotal, poolAvail, poolTot, keeps uint64
+		want                                            Kind
+	}{
+		{"a 9 GB server just installed", 3 * gib, 9 * gib, 3 * gib, 4 * gib, 3 * gib, Pass},
+		{"a large server disk its data root has taken all but 3 GiB of (3%)", 3 * gib, 100 * gib, 20 * gib, 90 * gib, 3 * gib, Pass},
+		{"a server mid-update, 1.2 GiB left", 12 * gib / 10, 100 * gib, 20 * gib, 90 * gib, 3 * gib, Pass},
+		{"a server's root disk under 1 GiB", gib / 2, 100 * gib, 20 * gib, 90 * gib, 3 * gib, Fail},
+		{"the same 3% on a host with no figure recorded (a container host)", 3 * gib, 100 * gib, 20 * gib, 90 * gib, 0, Fail},
+		{"a container host's roomy root disk", 30 * gib, 100 * gib, 20 * gib, 60 * gib, 0, Pass},
+		{"a 2 GiB data root under a quarter free", 3 * gib, 9 * gib, gib / 4, 2 * gib, 3 * gib, Fail},
+		{"a 2 GiB data root half free", 3 * gib, 9 * gib, 1 * gib, 2 * gib, 3 * gib, Pass},
+		{"a large data root under 5 GiB", 3 * gib, 100 * gib, 4 * gib, 90 * gib, 3 * gib, Fail},
+		{"a large data root under 10%", 3 * gib, 400 * gib, 30 * gib, 390 * gib, 3 * gib, Fail},
+	}
+	for _, c := range cases {
+		if v := diskHeadroomVerdict(with(c.rootAvail, c.rootTotal, c.poolAvail, c.poolTot, c.keeps), nil); v.Kind != c.want {
+			t.Errorf("%s: got %s (%s), want %s", c.label, v.Kind, v.Reason, c.want)
+		}
+	}
+	// A report from a host_report older than 1.56 names no figure: the disk's own rule.
+	raw, _ := json.Marshal(map[string]interface{}{
+		"disk":      map[string]interface{}{"avail_bytes": 3 * gib, "total_bytes": 100 * gib},
+		"disk_pool": map[string]interface{}{"avail_bytes": 20 * gib, "total_bytes": 90 * gib},
+	})
+	if v := diskHeadroomVerdict(map[string]interface{}{"output": string(raw)}, nil); v.Kind != Fail {
+		t.Errorf("a root disk at 3%% with no recorded figure still fails, got %v", v)
+	}
+}

@@ -28,8 +28,20 @@ import (
 //   - PASS otherwise.
 //   - On a host with a data root (/srv/joinery, a filesystem of its own that
 //     holds the sites' data, the database and Docker's; host_report's
-//     disk_pool), the data root is held to the same floor, and either failing
-//     fails: the root disk never shows the data root filling.
+//     disk_pool), each disk has the floor that fits what it holds, and either
+//     failing fails: the root disk never shows the data root filling.
+//     The data root FAILS under 10% available, or under 5 GiB, or on a data
+//     root smaller than 20 GiB under a quarter of its size: a 2 GiB data
+//     root on a small machine is not nearly full while it is nearly empty.
+//     The root disk beside it keeps the disk's own rule, unless the data root
+//     was made for a bare-metal server (joinery_data_root.sh create --server;
+//     disk_pool.root_keeps_bytes, host_report 1.56). That root disk holds the
+//     system and the code and nothing that grows with the site, and the data
+//     root grows until it has root_keeps_bytes (3 GiB) left, so a share of
+//     its size says nothing: it FAILS under 1 GiB available. The 2 GiB
+//     between is what ordinary life takes and gives back (a failed upgrade's
+//     copies of the code, logs, an update that brings a new kernel), so none
+//     of those opens a case by itself.
 //   - UNKNOWN when either figure is unknown or the report is unreadable (an
 //     agent whose host_report.sh predates avail_bytes, a machine df cannot
 //     answer for). Unknown opens nothing.
@@ -48,7 +60,7 @@ import (
 func init() {
 	Register(Recipe{
 		Name:        "disk_headroom",
-		Description: "The site filesystem has at least 10% and at least 5 GiB available; otherwise open a case (no repair).",
+		Description: "The disk has at least 10% and at least 5 GiB available (a server's root disk beside its data root: 1 GiB; a small data root: a quarter of its size); otherwise open a case (no repair).",
 		// Hourly, not every tick: host_report scans a day of the system journal
 		// on each run, and a hard floor on free space does not change in ten
 		// minutes. Under the floor the case is already open and updates hourly.
@@ -69,6 +81,10 @@ const (
 	// diskHeadroomFloorPercent: under this share of the filesystem available
 	// is a failing disk, however large the disk.
 	diskHeadroomFloorPercent = 10
+	// diskHeadroomServerRoot: the floor of a bare-metal server's root disk
+	// beside its data root. joinery_data_root.sh's SERVER_KEEPS (3 GiB) is
+	// this plus the 2 GiB the system's ordinary life needs.
+	diskHeadroomServerRoot = 1024 * 1024 * 1024
 )
 
 // diskHeadroomVerdict reads a host_report result into a verdict.
@@ -90,11 +106,16 @@ func diskHeadroomVerdict(result map[string]interface{}, err error) Verdict {
 	verdict := diskFiguresVerdict("the disk", report.Disk)
 	// The host's data root (/srv/joinery on a filesystem of its own,
 	// host_report 1.17's disk_pool): the root disk never shows it filling,
-	// since its file is allocated whole. Its own floor, the same rule; either
+	// since its file is allocated whole. Each has its own floor; either
 	// failing fails.
 	var pool diskFigures
 	if len(report.DiskPool) > 0 && report.DiskPool[0] == '{' && json.Unmarshal(report.DiskPool, &pool) == nil {
-		pv := diskFiguresVerdict("the data root", pool)
+		pv := dataRootVerdict(pool)
+		// A data root made for a bare-metal server says what its root disk
+		// keeps: that root disk is judged as what it then is.
+		if keeps, ok := byteCount(pool.RootKeeps); ok && keeps > 0 {
+			verdict = serverRootVerdict(report.Disk)
+		}
 		switch {
 		case pv.Kind == Fail && verdict.Kind == Fail:
 			verdict = Verdict{Fail, verdict.Reason + "; " + pv.Reason}
@@ -111,6 +132,9 @@ func diskHeadroomVerdict(result map[string]interface{}, err error) Verdict {
 type diskFigures struct {
 	Avail json.RawMessage `json:"avail_bytes"`
 	Total json.RawMessage `json:"total_bytes"`
+	// RootKeeps: on a data root, what its root disk keeps free (0 or absent
+	// where it was made with no figure).
+	RootKeeps json.RawMessage `json:"root_keeps_bytes"`
 }
 
 // diskFiguresVerdict applies the floor to one filesystem's figures.
@@ -124,6 +148,41 @@ func diskFiguresVerdict(what string, d diskFigures) Verdict {
 	figures := fmt.Sprintf("%s available of %s (%.1f%%)", humanBytes(avail), humanBytes(total), pct)
 	if avail < diskHeadroomFloorBytes || pct < diskHeadroomFloorPercent {
 		return Verdict{Fail, what + " is nearly full: " + figures}
+	}
+	return Verdict{Pass, figures}
+}
+
+// serverRootVerdict: the root disk of a bare-metal server whose data is on a
+// data root. A fixed floor and no share: what it holds does not grow with its size.
+func serverRootVerdict(d diskFigures) Verdict {
+	avail, okA := byteCount(d.Avail)
+	total, okT := byteCount(d.Total)
+	if !okA || !okT || total == 0 {
+		return Verdict{Unknown, "the disk's available or total bytes are unknown"}
+	}
+	figures := fmt.Sprintf("%s available of %s (%.1f%%)", humanBytes(avail), humanBytes(total), float64(avail)*100/float64(total))
+	if avail < diskHeadroomServerRoot {
+		return Verdict{Fail, "the disk is nearly full: " + figures}
+	}
+	return Verdict{Pass, figures}
+}
+
+// dataRootVerdict: the data root's floor. The disk's own rule, with the byte
+// floor no more than a quarter of the data root's size.
+func dataRootVerdict(d diskFigures) Verdict {
+	avail, okA := byteCount(d.Avail)
+	total, okT := byteCount(d.Total)
+	if !okA || !okT || total == 0 {
+		return Verdict{Unknown, "the data root's available or total bytes are unknown"}
+	}
+	floor := uint64(diskHeadroomFloorBytes)
+	if total/4 < floor {
+		floor = total / 4
+	}
+	pct := float64(avail) * 100 / float64(total)
+	figures := fmt.Sprintf("%s available of %s (%.1f%%)", humanBytes(avail), humanBytes(total), pct)
+	if avail < floor || pct < diskHeadroomFloorPercent {
+		return Verdict{Fail, "the data root is nearly full: " + figures}
 	}
 	return Verdict{Pass, figures}
 }
