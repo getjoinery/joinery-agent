@@ -38,6 +38,12 @@ func init() {
 			Interpreter: "/usr/bin/php",
 			ScriptPath:  "maintenance_scripts/sysadmin_tools/site_census.php",
 			Args:        []string{},
+
+			// As the site's web user, never root: this script loads the site,
+			// so it runs the site's code. Backups run as the same user, so it
+			// reads what a backup reads; a folder it cannot read fails the
+			// census with the place named (SiteCensus 1.9), never a lower count.
+			AsSiteUser: true,
 		},
 		// A count of every row and every directory entry; about a second on the
 		// development site. Under the plane's default claim budget (900 s).

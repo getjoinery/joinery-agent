@@ -17,7 +17,6 @@ var phpWordsRunAsRoot = map[string]string{
 	"apply_update":     "the upgrade replaces the root-owned tree; its plugin steps drop to the web user themselves",
 	"publish_upgrade":  "reads the release signing keys, which only root can read",
 	"mail_log_summary": "reads the system journal",
-	"site_census":      "not moved yet: its counts must first be shown not to change as the web user",
 }
 
 func TestPHPWordsRunAsTheSiteUser(t *testing.T) {
