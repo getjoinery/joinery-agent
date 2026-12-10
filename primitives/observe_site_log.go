@@ -90,7 +90,7 @@ func init() {
 	Register(Primitive{
 		Name:        "site_log",
 		Class:       ClassObserve,
-		Description: "The last lines of one of the site's own log files (error, cron, AI worker, install executor, host converger, the dev box's follow_main pull log, access as a compiled shape) or of the PostgreSQL cluster log, redacted on the node; refused unless the site's owner allows log access; the host converger's log is read where its unit writes it (journal: true where that is the journal).",
+		Description: "The last lines of one of the site's own log files (error, cron, AI worker, install executor, host converger, the dev box's follow_main pull log, the list of scripts root ran that are not its own tools, access as a compiled shape) or of the PostgreSQL cluster log, redacted on the node; refused unless the site's owner allows log access; the host converger's log is read where its unit writes it (journal: true where that is the journal).",
 		Params: []ParamSpec{
 			{Name: "file", Type: ParamEnum, Required: true, Values: siteLogFiles},
 			{Name: "previous", Type: ParamBool},
@@ -114,6 +114,7 @@ var siteLogFiles = []string{
 	"install_executor",
 	"host_converger",
 	"follow_main",
+	"root_scripts",
 	"postgresql",
 }
 
@@ -150,6 +151,9 @@ func siteLogPath(siteRoot, name string, previous bool) string {
 	if name == "host_converger" {
 		return convergerLogPath(siteRoot, RunsInContainer(), previous)
 	}
+	if name == "root_scripts" {
+		return rootScriptsPath(siteRoot, previous)
+	}
 	file := name + ".log"
 	if previous {
 		file += ".1"
@@ -178,6 +182,23 @@ func convergerLogPath(siteRoot string, inContainer, previous bool) string {
 	if inContainer {
 		path = filepath.Join(convergerStateDir, site, "host_converger.log")
 	}
+	if previous {
+		path += ".1"
+	}
+	return path
+}
+
+// rootScriptsPath is the site's list of scripts root started that are not on
+// the platform's list of root's own tools (RootEntry.php writes one line per
+// script, a time and a path under the site root). It lives in root's directory
+// for the site, on a host and in a container alike, never in the site's logs/.
+// It is not rotated: previous names a file that does not exist.
+func rootScriptsPath(siteRoot string, previous bool) string {
+	site := filepath.Base(filepath.Clean(siteRoot))
+	if !siteDirNamePattern.MatchString(site) {
+		site = "_"
+	}
+	path := filepath.Join(convergerStateDir, site, "unlisted_root_scripts.log")
 	if previous {
 		path += ".1"
 	}

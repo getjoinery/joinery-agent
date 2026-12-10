@@ -78,6 +78,10 @@ func init() {
 		},
 		Script: &ScriptSpec{
 			Interpreter: "/usr/bin/php",
+			// As the site's web user, never root: this script loads the site,
+			// so it runs the site's code, and nothing it does needs root
+			// (the platform's rule that root runs only its own listed tools).
+			AsSiteUser: true,
 
 			// Core, outside public_html's plugin tree, so it verifies against
 			// the site-root manifest.

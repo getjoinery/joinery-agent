@@ -33,7 +33,11 @@ func init() {
 		Params:      nil,
 		Script: &ScriptSpec{
 			Interpreter: "/usr/bin/php",
-			ScriptPath:  "maintenance_scripts/sysadmin_tools/set_recovery_key.php",
+			// As the site's web user, never root: this script loads the site,
+			// so it runs the site's code, and nothing it does needs root
+			// (the platform's rule that root runs only its own listed tools).
+			AsSiteUser: true,
+			ScriptPath: "maintenance_scripts/sysadmin_tools/set_recovery_key.php",
 			// --report is the only mode this primitive may ask for. It is a
 			// literal, not a parameter: a mode the plane could choose is a mode
 			// a compromised plane could choose, and the other modes are gone

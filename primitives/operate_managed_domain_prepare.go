@@ -61,6 +61,12 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/usr/bin/php",
 
+			// As the site's web user, never root: this script loads the site,
+			// so it runs the site's code. The one step that needs root, making
+			// the domain's signing key under /etc, it asks for through the
+			// add-only root helper the mail installer puts on the box.
+			AsSiteUser: true,
+
 			// Inside a plugin, so it verifies against the MAILBOX plugin's own
 			// signed manifest rather than the site-root one — the artifact that
 			// shipped it is the artifact that speaks for it.

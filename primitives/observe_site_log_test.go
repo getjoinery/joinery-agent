@@ -76,6 +76,9 @@ func TestSiteLogResolvesUnderTheLogDirectoryOnly(t *testing.T) {
 					wantDir = convergerStateDir + "/site/"
 				}
 			}
+			if name == "root_scripts" {
+				wantDir = convergerStateDir + "/site/"
+			}
 			if !strings.HasPrefix(got, wantDir) {
 				t.Errorf("%s previous=%v resolved to %s, outside %s", name, previous, got, wantDir)
 			}
@@ -438,5 +441,17 @@ func TestAccessPathCutsWhatCouldBeAToken(t *testing.T) {
 		if got := accessPath(in); got != want {
 			t.Errorf("accessPath(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// The list of unlisted root scripts is read from root's directory for the
+// site, the one place RootEntry.php writes it, and the site name is the
+// agent's own, never wire text.
+func TestSiteLogRootScriptsPath(t *testing.T) {
+	if got := siteLogPath("/var/www/html/joinerytest", "root_scripts", false); got != "/var/lib/joinery/sites/joinerytest/unlisted_root_scripts.log" {
+		t.Errorf("root_scripts resolved to %s", got)
+	}
+	if got := rootScriptsPath("/", false); strings.Contains(got, "..") || !strings.HasPrefix(got, "/var/lib/joinery/sites/") {
+		t.Errorf("a site root of / must not climb: %s", got)
 	}
 }
