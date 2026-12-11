@@ -44,6 +44,10 @@ func init() {
 			// reads what a backup reads; a folder it cannot read fails the
 			// census with the place named (SiteCensus 1.9), never a lower count.
 			AsSiteUser: true,
+			// It asks the file bucket about a sample of offloaded files, on a
+			// dormant copy and a frozen source too, where the web user alone
+			// reaches nothing (transferproxy.go).
+			ReachesStorage: true,
 		},
 		// A count of every row and every directory entry; about a second on the
 		// development site. Under the plane's default claim budget (900 s).

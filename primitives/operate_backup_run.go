@@ -103,7 +103,9 @@ func init() {
 			// and no archive carries a root-only file (_backup_root_only_files.sh),
 			// so it never runs as root.
 			AsSiteUser: true,
-			Args:       []string{"--profile=manager"},
+			// A frozen source uploads its final backup (transferproxy.go).
+			ReachesStorage: true,
+			Args:           []string{"--profile=manager"},
 			// The engine's config, composed here from validated parameters.
 			StdinFrom: backupRunConfig,
 		},

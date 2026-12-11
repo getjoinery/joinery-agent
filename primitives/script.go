@@ -113,6 +113,19 @@ type ScriptSpec struct {
 	// root. On an agent not running as root (tests) it has no effect.
 	AsSiteUser bool
 
+	// ReachesStorage says this AsSiteUser script has to reach backup or file
+	// storage on a quiet site, where the web user reaches nothing. There the
+	// agent carries its connections for as long as it runs, as a proxy on
+	// loopback handed to it in https_proxy (transferproxy.go). On a live site
+	// it changes nothing. transfer_proxy_test.go names every word that sets
+	// it.
+	ReachesStorage bool
+
+	// StorageHosts names the only hosts a ReachesStorage word may reach on a
+	// quiet site, from its validated parameters. Nil: any public host on port
+	// 443, for a word whose storage the agent cannot name.
+	StorageHosts func(params Params) []string
+
 	// Redact runs the node's redactor over this script's output before it is
 	// returned, the way site_log runs it over a log tail.
 	//
@@ -306,6 +319,14 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 	}
 	cmd.WaitDelay = processGroupWaitDelay
 
+	// On a quiet site the agent carries a storage word's connections itself
+	// (transferproxy.go), and stops when the word returns.
+	proxyURL, stopCarrying, err := carryTransfer(env, p, params)
+	if err != nil {
+		return nil, refusedf("primitive %q: %v", p.Name, err)
+	}
+	defer stopCarrying()
+
 	// Resolved here and handed straight to the process. It is deliberately not
 	// held anywhere that gets logged, returned, or attached to an error — see
 	// ScriptSpec.StdinFrom.
@@ -339,6 +360,14 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 	// property of the account this process runs as, and nothing on the wire can
 	// influence it.
 	cmd.Env = EnvWithHome(os.Environ())
+	if proxyURL != "" {
+		for _, name := range []string{"https_proxy", "HTTPS_PROXY"} {
+			cmd.Env = withEnv(cmd.Env, name, proxyURL)
+		}
+		for _, name := range []string{"no_proxy", "NO_PROXY", "all_proxy", "ALL_PROXY"} {
+			cmd.Env = withoutEnv(cmd.Env, name)
+		}
+	}
 	if siteHome != "" {
 		// A HOME the site user cannot read is a trap for anything it starts.
 		cmd.Env = withEnv(cmd.Env, "HOME", siteHome)
@@ -527,6 +556,17 @@ func siteUserCredential() (*syscall.Credential, string, error) {
 		home = "/"
 	}
 	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}, home, nil
+}
+
+// withoutEnv removes name from env.
+func withoutEnv(env []string, name string) []string {
+	out := make([]string, 0, len(env))
+	for _, e := range env {
+		if !strings.HasPrefix(e, name+"=") {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // withEnv sets name=value in env, replacing any earlier entry.

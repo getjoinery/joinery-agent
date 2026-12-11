@@ -37,7 +37,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -66,6 +68,10 @@ func init() {
 			StdinFrom:   copyStageConfig,
 			// It writes only into backups/, the web user's folder (chainkey.go).
 			AsSiteUser: true,
+			// A dormant copy downloads its chain, from the hosts of the links
+			// it was sent and no other (transferproxy.go).
+			ReachesStorage: true,
+			StorageHosts:   copyStageHosts,
 		},
 		Timeout:     2*time.Hour + 20*time.Minute,
 		Quiet:       QuietCopy,
@@ -94,6 +100,19 @@ func copyStageArgs(ctx context.Context, env *ExecEnv, params Params) ([]string, 
 		return nil, refusedf("the source vouched for no run of chain %s, so it will not be downloaded. "+
 			"Export it from the source and import it here first", chainID)
 	}
+	// The agent carries a quiet copy's download, to port 443 of the hosts
+	// these links name and nowhere else (transferproxy.go). A link on another
+	// port would fail there, so it is refused here by name.
+	links := []string{params.String("manifest_url")}
+	for _, l := range params.Map("artifact_urls") {
+		links = append(links, l)
+	}
+	for _, l := range links {
+		if u, err := url.Parse(l); err == nil && u.Port() != "" && u.Port() != "443" {
+			return nil, refusedf("copy_stage: the backup storage answers on port %s, and a quiet copy reaches "+
+				"storage on port 443 only", u.Port())
+		}
+	}
 	work := chainWorkspace(ctx, env, chainID)
 	if !haveChainKey(env, chainID) {
 		return nil, refusedf("chain %s has no key here yet (%s): it is written when the source's export is "+
@@ -108,6 +127,26 @@ func copyStageArgs(ctx context.Context, env *ExecEnv, params Params) ([]string, 
 		return nil, refusedf("copy_stage: %v", err)
 	}
 	return append(argv, history...), nil
+}
+
+// copyStageHosts is every host a copy_stage job's links name.
+func copyStageHosts(params Params) []string {
+	seen := map[string]bool{}
+	var hosts []string
+	links := []string{params.String("manifest_url")}
+	for _, l := range params.Map("artifact_urls") {
+		links = append(links, l)
+	}
+	for _, l := range links {
+		u, err := url.Parse(l)
+		if err != nil || u.Hostname() == "" || seen[strings.ToLower(u.Hostname())] {
+			continue
+		}
+		seen[strings.ToLower(u.Hostname())] = true
+		hosts = append(hosts, strings.ToLower(u.Hostname()))
+	}
+	sort.Strings(hosts)
+	return hosts
 }
 
 // copyHistoryArgs reads the site's backup history copy_import kept and says it
