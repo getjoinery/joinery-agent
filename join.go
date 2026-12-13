@@ -440,6 +440,11 @@ func (w *JoinWatcher) callJoin(ctx context.Context, planeURL string, staged *sta
 		if w.cfg != nil && reportsContainer(!w.cfg.Siteless) {
 			payload["container"] = true
 		}
+		// The site's own domain, so the person approving sees who is asking
+		// and not only the site's directory name.
+		if domain := currentSiteDomain(w.cfg); domain != "" {
+			payload["site_domain"] = domain
+		}
 	} else {
 		path = pathJoinStatus
 		payload = map[string]interface{}{
@@ -447,11 +452,34 @@ func (w *JoinWatcher) callJoin(ctx context.Context, planeURL string, staged *sta
 		}
 	}
 
+	url := planeURL + path
+	data, err := w.postJoin(ctx, planeURL, url, payload)
+	if err != nil && payload["site_domain"] != nil && strings.Contains(err.Error(), undeclaredSiteDomain) {
+		// A management node older than the field refuses a join that carries
+		// it; the join matters more than the domain.
+		delete(payload, "site_domain")
+		data, err = w.postJoin(ctx, planeURL, url, payload)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var status joinStatusResponse
+	if err := json.Unmarshal(data, &status); err != nil {
+		return nil, fmt.Errorf("the management node sent an unreadable join response: %w", err)
+	}
+	return &status, nil
+}
+
+// undeclaredSiteDomain is how a management node that does not know the
+// site_domain field refuses a join carrying it.
+const undeclaredSiteDomain = "undeclared field: site_domain"
+
+// postJoin sends one join or status request and returns the answer's data.
+func (w *JoinWatcher) postJoin(ctx context.Context, planeURL, url string, payload map[string]interface{}) (json.RawMessage, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
-	url := planeURL + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -464,15 +492,7 @@ func (w *JoinWatcher) callJoin(ctx context.Context, planeURL string, staged *sta
 	}
 	defer resp.Body.Close()
 
-	data, err := readCappedEnvelope(resp, url)
-	if err != nil {
-		return nil, err
-	}
-	var status joinStatusResponse
-	if err := json.Unmarshal(data, &status); err != nil {
-		return nil, fmt.Errorf("the management node sent an unreadable join response: %w", err)
-	}
-	return &status, nil
+	return readCappedEnvelope(resp, url)
 }
 
 // runsInContainer answers whether this process runs inside a site's container,

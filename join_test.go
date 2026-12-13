@@ -150,6 +150,57 @@ func TestTheJoinNamesTheWebRoot(t *testing.T) {
 	}
 }
 
+// A join names the site's own domain, so the person approving sees who is
+// asking. A management node older than the field refuses a join carrying it;
+// the join is then sent again without it.
+func TestTheJoinNamesTheSiteDomain(t *testing.T) {
+	t.Setenv("JOINERY_CONFIG", filepath.Join(t.TempDir(), "absent.php"))
+	var bodies []map[string]interface{}
+	oldPlane := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got map[string]interface{}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		bodies = append(bodies, got)
+		w.Header().Set("Content-Type", "application/json")
+		if oldPlane && got["site_domain"] != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": "The request carries an undeclared field: site_domain"})
+			return
+		}
+		planeReply(w, map[string]interface{}{"status": "pending", "fingerprint": "x"})
+	}))
+	defer srv.Close()
+
+	pub, priv, err := GenerateIdentityKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged := &stagedIdentity{PlaneURL: srv.URL, PublicKey: pub, PrivateKey: priv}
+	ask := func(cfg *Config, sendJoin bool) []map[string]interface{} {
+		bodies = nil
+		w := &JoinWatcher{cfg: cfg, agentVersion: "test"}
+		if _, err := w.callJoin(context.Background(), srv.URL, staged, "site1", sendJoin); err != nil {
+			t.Fatal(err)
+		}
+		return bodies
+	}
+
+	site := &Config{SiteRoot: "/var/www/html/site1", WebRoot: "/var/www/html/site1/public_html", SiteDomain: "example.com"}
+	if got := ask(site, true); len(got) != 1 || got[0]["site_domain"] != "example.com" {
+		t.Fatalf("a site's join carries its domain, got %v", got)
+	}
+	if got := ask(site, false); got[0]["site_domain"] != nil {
+		t.Fatalf("the status poll carries only the key, got %v", got)
+	}
+	if got := ask(&Config{Siteless: true}, true); got[0]["site_domain"] != nil {
+		t.Fatalf("a siteless machine's join carries no domain, got %v", got)
+	}
+	oldPlane = true
+	if got := ask(site, true); len(got) != 2 || got[1]["site_domain"] != nil || got[1]["web_root"] != "/var/www/html/site1/public_html" {
+		t.Fatalf("an older management node gets the join again without the domain, got %v", got)
+	}
+}
+
 // A connected report is what an unpaired machine clears; every other state
 // (waiting, error, empty, junk) is left for the page and the join to own.
 func TestJoinStateClaimsConnection(t *testing.T) {
