@@ -83,6 +83,17 @@ func init() {
 			// from a finished one.
 			Args: []string{"--verbose"},
 
+			// The transcript is text the upgrader and the database composed: a
+			// migration that fails on a row can print that row's value (a
+			// unique-key error names the key, which may be a member's address).
+			// So it is masked here, whole, the APPLY_RESULT line included: that
+			// line carries free text too (schema changes, warnings, the reason a
+			// run stopped). The redactor adds no quote and no backslash, so the
+			// line still parses on the plane (TestApplyUpdateTranscriptIsMasked).
+			// Known loss: a digest in a 'did not verify' refusal reads <token>
+			// and an upgrade source named by address reads <ip>.
+			Redact: true,
+
 			StdinFrom: nil,
 		},
 

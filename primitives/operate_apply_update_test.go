@@ -5,11 +5,14 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"joinery-agent/redact"
 )
 
 // apply_update is the operation the fleet uses most, and the one where getting
@@ -230,5 +233,56 @@ func TestWithoutAManifestTheUpgraderDoesNotRun(t *testing.T) {
 		t.Fatal("with nothing to verify against, the upgrader must not execute as root")
 	} else if !Refused(err) {
 		t.Errorf("an unverifiable script is refused, not attempted: %v", err)
+	}
+}
+
+// The transcript leaves this machine masked, and the plane can still read it.
+// Three things the plane depends on: the APPLY_RESULT line parses, a line with
+// nothing to mask comes back as it was, and the phrases that tell a halted
+// two-pass upgrade from a finished one are still there.
+func TestApplyUpdateTranscriptIsMasked(t *testing.T) {
+	p, _ := Lookup("apply_update")
+	if p.Script == nil || !p.Script.Redact {
+		t.Fatal("apply_update must redact its transcript on the node: a failed migration can print a member's address")
+	}
+
+	clean := `APPLY_RESULT: {"version_before":"0.8.767","version_after":"0.8.768","self_updated":true,"outcome":"completed",` +
+		`"migrations":[{"version":"0.251","outcome":"applied","rows":3},{"version":"mailbox\/add_store_mode","outcome":"applied","rows":null}],` +
+		`"schema_changes":["ALTER TABLE usr_users ADD COLUMN usr_note varchar(255)","plugin: Table mbx_boxes: added column mbx_mode"],` +
+		`"warnings":["site_db_role.sh failed (exit 3)"],"plugins":[{"name":"mailbox","version":"1.0.14"}],` +
+		`"deploy_tier":{"verdict":"green","failed_tests":[]},` +
+		`"rolled_back":{"rolled_back":false,"step":null,"schema_ahead_of_code":false},"duration_seconds":212}`
+	if got := redact.Text(clean); got != clean {
+		t.Errorf("an APPLY_RESULT line with nothing to mask must come back byte for byte\n got: %s\nwant: %s", got, clean)
+	}
+
+	dirty := `APPLY_RESULT: {"version_before":"0.8.767","version_after":null,"outcome":"failed",` +
+		`"schema_changes":["plugin: duplicate key value violates unique constraint \"usr_email_key\" DETAIL: Key (usr_email)=(jane.doe@example.org) already exists."],` +
+		`"stop":{"kind":"stopped","reason":"Upgrade stopped: could not reach 203.0.113.9 for jane.doe@example.org, password=hunter2 digest 0123456789abcdef0123456789abcdef01234567"}}`
+	got := redact.Text(dirty)
+	for _, leak := range []string{"jane.doe", "203.0.113.9", "hunter2", "0123456789abcdef0123456789abcdef01234567"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("the masked transcript still carries %q: %s", leak, got)
+		}
+	}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(got, "APPLY_RESULT: ")), &parsed); err != nil {
+		t.Errorf("the masked APPLY_RESULT line must still parse: %v\n%s", err, got)
+	}
+	if !strings.Contains(got, "@example.org") {
+		t.Errorf("the domain half of an address stays, as in every log word: %s", got)
+	}
+
+	// JobResultProcessor::halted_at_self_update and behind_verdict look for these.
+	for _, phrase := range []string{
+		"PLEASE RE-RUN THE UPGRADE",
+		"Re-run with the same command to continue",
+		"Automatic re-run already attempted once",
+		"SAME VERSION",
+		"ERROR: Upgrade refused: the core archive did not verify",
+	} {
+		if got := redact.Text(phrase); got != phrase {
+			t.Errorf("the plane reads %q in the transcript; masked it reads %q", phrase, got)
+		}
 	}
 }

@@ -479,7 +479,9 @@ func TestLogAccessIsDeclaredNotAssumed(t *testing.T) {
 // corrupt an answer to hide nothing, and NOT masking free text would carry a
 // credential off the machine that produced it.
 func TestScriptRedactionIsDeliberate(t *testing.T) {
-	redacting := map[string]bool{"unit_journal": true, "site_converger": true, "largest_files": true}
+	// apply_update: its transcript is the upgrader's and the database's text,
+	// and a failed migration can print a row's value.
+	redacting := map[string]bool{"unit_journal": true, "site_converger": true, "largest_files": true, "apply_update": true}
 	for _, name := range Names() {
 		p, _ := Lookup(name)
 		if p.Script == nil {
