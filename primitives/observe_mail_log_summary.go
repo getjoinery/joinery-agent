@@ -31,6 +31,17 @@ import "time"
 // "which domains wrote, and for a personal domain who"; less than
 // log_table_tail table=requests already returns behind the same switch.
 //
+// And, of mail handed to Postfix on the machine itself (own_mail,
+// specs/mailbox_unclaimed_and_own_mail_words.md; reviewed by reviewer2
+// 2026-12-14, F1-F12): how many messages the machine's system accounts, the
+// site's web user and every other account each submitted; for the system
+// accounts' messages (scheduled jobs, system notices) what became of them;
+// and for the newest 10 of those whether the sender or recipient was one of
+// eight fixed system names (root, postmaster and the like) at one of the
+// site's own mail domains. Mail the site or a person's account submitted is
+// a number: no outcome and no row, and a notice about it is not followed, so
+// no line is ever about one member's message.
+//
 // What it cannot do:
 //
 //   - Name a unit, a file or a pattern. `hours` (1 to 168) is the only
@@ -41,9 +52,22 @@ import "time"
 //   - Reach a remote server's text. Every output value is a compiled word, a
 //     count, a time to the minute, or a domain read from a fixed field and
 //     checked against the ASCII domain pattern (a recipient domain only when
-//     it is one of the site's own). No IP, hostname, local part, Message-ID or
-//     queue id is put in the answer, so Redact is false: there is nothing for
-//     the redactor to find, and it would mangle the domains.
+//     it is one of the site's own). No IP, hostname, Message-ID or queue id is
+//     put in the answer. Of a local part one thing only: on a row about a
+//     system account's own mail, the compiled word it matched from the
+//     script's list of eight system names, never the field, and only when the
+//     address is at one of the site's own mail domains (or is the bare account
+//     name the submission carried). A row about mail from outside never
+//     carries one. So Redact is false: there is nothing for the redactor to
+//     find, and it would mangle the domains.
+//   - Learn who a member wrote to or heard from. Whose a submission is comes
+//     from the uid on Postfix's pickup line: only a uid under 1000 that is
+//     neither the web user's nor the relay sealer's is followed. The web
+//     user's (everything the site sends through local sendmail), the relay
+//     sealer's (members' forwards) and a person's account's are counted and
+//     nothing more. A notice takes over deliveries seen before Postfix named
+//     it only from a message with the null sender, so a member's message
+//     cannot lend its deliveries to one even when journal lines go missing.
 //   - Read without the owner's leave. RequiresLogAccess, and not a machine
 //     word: on a siteless container host the word is not offered at all.
 //   - Flood the plane. 20 recent rows and a fixed set of counts.
@@ -53,7 +77,7 @@ func init() {
 	Register(Primitive{
 		Name:        "mail_log_summary",
 		Class:       ClassObserve,
-		Description: "What this machine's Postfix did with mail sent to the site over the last hours (1 to 168): connections, deliveries, deferrals, the handler's refusals and Postfix's refusals by compiled reason, and the newest 20 outcomes with their time and domains; never an address, IP, hostname or remote text. Refused unless the site's owner allows log access.",
+		Description: "What this machine's Postfix did with mail sent to the site over the last hours (1 to 168): connections, deliveries, deferrals, the handler's refusals and Postfix's refusals by compiled reason, and the newest 20 outcomes with their time and domains; never an address, IP, hostname or remote text. Also what became of mail the machine's own system accounts handed to Postfix (scheduled jobs, system notices), with the newest 10 and, for those only, whether it was to or from one of a fixed list of system names such as root at the site's own domain; mail the site or a person's account submitted is a number only. Refused unless the site's owner allows log access.",
 		Params: []ParamSpec{
 			{Name: "hours", Type: ParamInt, Min: 1, Max: mailLogSummaryMaxHours},
 		},

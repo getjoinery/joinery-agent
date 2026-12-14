@@ -170,6 +170,13 @@ func (a *ArtifactManifests) verifierFor(owner string) (*SignedTreeVerifier, erro
 
 	body, err := os.ReadFile(filepath.Join(dir, "RELEASE_MANIFEST"))
 	if err != nil {
+		// A plugin or theme this node does not have is not one that lost its
+		// manifest, and saying so sends nobody looking for tampering.
+		if owner != "" {
+			if _, statErr := os.Stat(dir); os.IsNotExist(statErr) {
+				return nil, artifactUnverifiable(owner, "it is not installed on this node")
+			}
+		}
 		return nil, artifactUnverifiable(owner, "it ships no signed release manifest")
 	}
 	sigRaw, err := os.ReadFile(filepath.Join(dir, "RELEASE_MANIFEST.sig"))

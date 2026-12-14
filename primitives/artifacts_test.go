@@ -147,6 +147,25 @@ func TestAnArtifactWithNoManifestIsUnavailableNotPermitted(t *testing.T) {
 	}
 }
 
+func TestAPluginThatIsNotInstalledIsSaidToBeAbsent(t *testing.T) {
+	// A node without the plugin at all (Joinerydemo had no mailbox plugin,
+	// 2026-11-18) is not a plugin that lost its manifest: the refusal says
+	// which, so nobody goes looking for tampering.
+	root, pub, _ := artifactTree(t)
+	m := NewArtifactManifests(root, pub)
+
+	err := m.Verify(filepath.Join(root, "public_html/plugins/absent/utils/x.php"))
+	if err == nil || !strings.Contains(err.Error(), "no script from public_html/plugins/absent can be verified before running as root: it is not installed on this node") {
+		t.Fatalf("an absent plugin should be named as not installed: %v", err)
+	}
+
+	writeFile(t, root, "public_html/plugins/present/utils/x.php", "<?php\n")
+	err = m.Verify(filepath.Join(root, "public_html/plugins/present/utils/x.php"))
+	if err == nil || !strings.Contains(err.Error(), "it ships no signed release manifest") {
+		t.Fatalf("an installed plugin with no manifest keeps its own wording: %v", err)
+	}
+}
+
 func TestAManifestSignedByTheWrongKeyIsRefused(t *testing.T) {
 	// The signature is the whole trust chain: the key is compiled into the
 	// agent, so a manifest anyone could write must be worth nothing.

@@ -36,6 +36,15 @@ import (
 // names, and counts of how its mail left. All of it is configuration or
 // public DNS; aggregates at the grade site_census already grants.
 //
+// Each domain also says what mail for an address nobody created gets
+// (unmatched: store, forward, forward_unconfirmed, refuse or drop), and the
+// Setup rows include whether the machine's own mail to root has anywhere to
+// go (domain.own_mail, on the one domain that mail is addressed to). Both are
+// the state of settings the domain's admin made: no address, no name and no
+// time; forward_unconfirmed says only that an address the word never names
+// has not confirmed (specs/mailbox_unclaimed_and_own_mail_words.md; reviewed
+// by reviewer2 2026-12-14, F9).
+//
 // What it cannot do:
 //
 //   - Name a host to look up. The domain must match the compiled pattern
