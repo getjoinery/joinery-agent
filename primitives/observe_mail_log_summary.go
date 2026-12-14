@@ -42,6 +42,20 @@ import "time"
 // a number: no outcome and no row, and a notice about it is not followed, so
 // no line is ever about one member's message.
 //
+// Mail a program on the machine hands over by SMTP on loopback (the site's
+// mailer does; so may anything else installed there) is the same kind: how
+// many, and a number per outcome (delivered, refused, waiting, sent out),
+// with no row, no address and no domain. A caller learns the volume of the
+// site's AND its members' outgoing mail and how much stayed on the site,
+// left or failed; and, since the word takes hours=1 and can be asked again,
+// roughly when the site or a member sent something. Never who sent it or to
+// whom (reviewer2 ruled the totals inside the promise 2026-12-14: numbers
+// over a mixed crowd, and the receiving half is already granted as hourly
+// counts by log_table_tail mailbox_outcomes). mail_log_from is one minute
+// time, the oldest mail line read, so a hole in the mail log shows. The web
+// user's and relay sealer's submissions through sendmail carry the same
+// totals (site_counts): the same crowd, the same grade.
+//
 // What it cannot do:
 //
 //   - Name a unit, a file or a pattern. `hours` (1 to 168) is the only
@@ -77,7 +91,7 @@ func init() {
 	Register(Primitive{
 		Name:        "mail_log_summary",
 		Class:       ClassObserve,
-		Description: "What this machine's Postfix did with mail sent to the site over the last hours (1 to 168): connections, deliveries, deferrals, the handler's refusals and Postfix's refusals by compiled reason, and the newest 20 outcomes with their time and domains; never an address, IP, hostname or remote text. Also what became of mail the machine's own system accounts handed to Postfix (scheduled jobs, system notices), with the newest 10 and, for those only, whether it was to or from one of a fixed list of system names such as root at the site's own domain; mail the site or a person's account submitted is a number only. Refused unless the site's owner allows log access.",
+		Description: "What this machine's Postfix did with mail sent to the site over the last hours (1 to 168): connections, deliveries, deferrals, the handler's refusals and Postfix's refusals by compiled reason, and the newest 20 outcomes with their time and domains; never an address, IP, hostname or remote text. Also what became of mail the machine's own system accounts handed to Postfix (scheduled jobs, system notices), with the newest 10 and, for those only, whether it was to or from one of a fixed list of system names such as root at the site's own domain; mail the site, a person's account or a program connecting to the machine's own mail port submitted is numbers only. Refused unless the site's owner allows log access.",
 		Params: []ParamSpec{
 			{Name: "hours", Type: ParamInt, Min: 1, Max: mailLogSummaryMaxHours},
 		},
