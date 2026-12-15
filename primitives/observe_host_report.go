@@ -90,6 +90,9 @@ func init() {
 				// authorised keys, the data root's escrow facts, the filter's hash,
 				// the base image the site containers were built from.
 				Paths: []string{
+					// The machine's own public addresses: its answer to
+					// where it is, not anything about a person.
+					"addresses",
 					"root_ssh.keys.fingerprint",
 					"root_ssh.keys.key",
 					"root_ssh.keys.comment",
