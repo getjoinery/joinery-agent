@@ -10,7 +10,8 @@ import (
 //
 // With no domain: whether members' spam corrections reach the spam filter
 // (counts only) and the list of the site's own mail domains. With a domain,
-// one of those: the Setup tab's domain rows (id, status, severity, label),
+// one of those: the Setup tab's domain rows (id, status, severity, label,
+// and which kinds of fix Setup offers with a button's compiled name),
 // the domain's send-protection flags, a fixed list of its DNS names read
 // through this machine's resolver beside each of the zone's authoritative
 // nameservers, and how the domain's mail left the site.
@@ -52,8 +53,10 @@ import (
 //     this site before any lookup, so the node is never a DNS lookup service.
 //     The names read under it are a fixed list the script composes.
 //   - Read member data. A check row carries its compiled id, status, severity
-//     and label, never its summary or detail (which can name a recipient) or
-//     its fix (values to publish). No row id, no owner id (owner set: yes or
+//     and label, and which kinds of fix Setup offers (words from a closed
+//     set, and a button's name from the script's own list, else other), never
+//     its summary or detail (which can name a recipient) or what its fix
+//     holds (a command's text, a record's value, a link, a button's domain). No row id, no owner id (owner set: yes or
 //     no), no key, no published DKIM value.
 //   - Make the site call out or write. The checks run in the engine's
 //     read-only mode: no fleet service claim, verification or filing, no
