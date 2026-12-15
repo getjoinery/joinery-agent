@@ -27,8 +27,20 @@ import (
 //
 // What it cannot do:
 //
-//   - Name a file. `file` is an ENUM of eight names compiled here. Six resolve
-//     to SiteRoot/logs/<name>.log; postgresql resolves to the newest cluster
+//   - Name a file. `file` is an ENUM of names compiled here. Most resolve
+//     to SiteRoot/logs/<name>.log; agent resolves to this agent's own log
+//     file, the one compiled path /var/log/joinery-agent.log, which exists
+//     where the agent runs under a site container's keepalive (on a systemd
+//     host its log is the journal: the answer is present: false with
+//     journal: true, and unit_journal joinery-agent reads it). It holds what
+//     this program printed: starts and stops, joins, self-updates, the
+//     keepalive's restarts, Go's stacks when it was aborted, and each job's
+//     number, word and outcome. For a job that failed or was refused it
+//     holds the error text, which can quote a parameter or a line of a
+//     command's error output; never a job's full parameters or its result.
+//     The file is not cleared on a move, so it can hold lines from under a
+//     previous management node.
+//     postgresql resolves to the newest cluster
 //     log in /var/log/postgresql, a directory and a glob both compiled here;
 //     host_converger resolves to where install_host_converger.sh points the
 //     converger's unit: root's /var/log/joinery/host_converger.<site>.log, or
@@ -90,7 +102,7 @@ func init() {
 	Register(Primitive{
 		Name:        "site_log",
 		Class:       ClassObserve,
-		Description: "The last lines of one of the site's own log files (error, cron, AI worker, install executor, host converger, the dev box's follow_main pull log, the list of scripts root ran that are not its own tools, access as a compiled shape) or of the PostgreSQL cluster log, redacted on the node; refused unless the site's owner allows log access; the host converger's log is read where its unit writes it (journal: true where that is the journal).",
+		Description: "The last lines of one of the site's own log files (error, cron, AI worker, install executor, host converger, the dev box's follow_main pull log, the list of scripts root ran that are not its own tools, access as a compiled shape), of the PostgreSQL cluster log, or of this agent's own log file, redacted on the node; refused unless the site's owner allows log access; the host converger's log and the agent's are read where they are written (journal: true where that is the journal).",
 		Params: []ParamSpec{
 			{Name: "file", Type: ParamEnum, Required: true, Values: siteLogFiles},
 			{Name: "previous", Type: ParamBool},
@@ -116,7 +128,12 @@ var siteLogFiles = []string{
 	"follow_main",
 	"root_scripts",
 	"postgresql",
+	"agent",
 }
+
+// agentLogFile is where the container keepalive (install_agent.sh) sends this
+// agent's output. Compiled; a variable only so a test can point it elsewhere.
+var agentLogFile = "/var/log/joinery-agent.log"
 
 // postgresLogDir is where a Debian or Ubuntu PostgreSQL writes, compiled in.
 // The only directory this word reaches outside the site tree.
@@ -153,6 +170,13 @@ func siteLogPath(siteRoot, name string, previous bool) string {
 	}
 	if name == "root_scripts" {
 		return rootScriptsPath(siteRoot, previous)
+	}
+	if name == "agent" {
+		// Not rotated: previous names a file that does not exist.
+		if previous {
+			return agentLogFile + ".1"
+		}
+		return agentLogFile
 	}
 	file := name + ".log"
 	if previous {
@@ -255,6 +279,12 @@ func runSiteLog(ctx context.Context, env *ExecEnv, p Params) (map[string]interfa
 	if name == "host_converger" && !RunsInContainer() && convergerLogsToJournal() {
 		// The unit logs to the journal on a host with a data root; say so
 		// rather than read a stale file left from before it did.
+		result["journal"] = true
+		return result, nil
+	}
+	if name == "agent" && !RunsInContainer() {
+		// On a host the agent is a systemd unit and logs to the journal; a
+		// file here would be one left from before it was.
 		result["journal"] = true
 		return result, nil
 	}

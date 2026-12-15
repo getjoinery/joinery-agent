@@ -79,6 +79,9 @@ func TestSiteLogResolvesUnderTheLogDirectoryOnly(t *testing.T) {
 			if name == "root_scripts" {
 				wantDir = convergerStateDir + "/site/"
 			}
+			if name == "agent" {
+				wantDir = "/var/log/joinery-agent.log"
+			}
 			if !strings.HasPrefix(got, wantDir) {
 				t.Errorf("%s previous=%v resolved to %s, outside %s", name, previous, got, wantDir)
 			}
@@ -440,6 +443,69 @@ func TestAccessPathCutsWhatCouldBeAToken(t *testing.T) {
 	} {
 		if got := accessPath(in); got != want {
 			t.Errorf("accessPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The agent's own log is one compiled file, whatever the site root says. On a
+// host the answer points at the journal and reads nothing; in a site
+// container the file is read and masked like every other site log.
+func TestSiteLogAgentLogIsOneCompiledFile(t *testing.T) {
+	for _, root := range []string{"/var/www/html/site", "/", "/var/log/../../etc"} {
+		if got := siteLogPath(root, "agent", false); got != "/var/log/joinery-agent.log" {
+			t.Errorf("agent resolved to %s for root %s", got, root)
+		}
+	}
+	if got := siteLogPath("/srv/site", "agent", true); got != "/var/log/joinery-agent.log.1" {
+		t.Errorf("previous resolved to %s", got)
+	}
+	env := siteLogEnv(t, "1")
+	old := agentLogFile
+	agentLogFile = filepath.Join(t.TempDir(), "joinery-agent.log")
+	oldMarkers := containerMarkers
+	defer func() { agentLogFile = old; containerMarkers = oldMarkers }()
+	text := "2026/12/15 10:00:00 starting joinery-agent v1.150.9\n" +
+		"2026/12/15 10:00:01 plane poll failed (retrying, backoff now 2s): Post \"https://plane.example/api\": dial tcp 203.0.113.9:443: i/o timeout\n" +
+		"2026-12-15 10:05:00 joinery-agent keepalive: pid 41 has not said it is alive for 200s; restarting it\n" +
+		"mail for jo.member@example.org token=abcdef0123456789abcdef0123456789\n" +
+		"2026/12/15 10:06:00 job #77 (log_table_tail) FAILED: no rows for \"pat.reader@example.net\" from 198.51.100.7\n"
+	if err := os.WriteFile(agentLogFile, []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := mustValidate(t, "site_log", map[string]interface{}{"file": "agent"})
+
+	// A host: the agent logs to the journal, and a file left behind is not read.
+	containerMarkers = []string{filepath.Join(t.TempDir(), "absent")}
+	res, err := runSiteLog(context.Background(), env, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res["journal"] != true || res["present"] != false || res["text"] != "" {
+		t.Errorf("a host must answer journal: true and read nothing, got %v", res)
+	}
+
+	// A site container: the file is read.
+	marker := filepath.Join(t.TempDir(), "containerenv")
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	containerMarkers = []string{marker}
+	res, err = runSiteLog(context.Background(), env, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := res["text"].(string)
+	if res["present"] != true || res["lines_returned"] != 5 || res["journal"] != nil {
+		t.Errorf("a container must read its agent log, got %v", res)
+	}
+	for _, want := range []string{"starting joinery-agent v1.150.9", "keepalive: pid 41", "plane poll failed", "job #77 (log_table_tail) FAILED"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the agent's own words must survive, missing %q in %q", want, got)
+		}
+	}
+	for _, never := range []string{"203.0.113.9", "jo.member", "abcdef0123456789abcdef0123456789", "pat.reader", "198.51.100.7"} {
+		if strings.Contains(got, never) {
+			t.Errorf("%q must be masked, got %q", never, got)
 		}
 	}
 }
