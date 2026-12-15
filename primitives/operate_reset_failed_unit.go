@@ -19,15 +19,15 @@ import "time"
 // HOSTILE-CALLER REVIEW (rule 5 of specs/agent_recipes_and_vocabulary.md).
 //
 // What is the worst a compromised management node can do with this word?
-// Clear the failed record of one unit from the same compiled list of twelve
-// that unit_journal reads — making a failure disappear from the next host
+// Clear the failed record of one unit from the compiled list unit_journal
+// reads, or of one of cloud-init's five stage services — making a failure disappear from the next host
 // report until the unit fails again. That hides a fact; it changes nothing
 // that runs.
 //
 // What it cannot do:
 //
-//   - Name a unit. `unit` is the SAME enum as unit_journal's, and the script
-//     re-validates against its own copy: either refuses alone. In particular
+//   - Name a unit. `unit` is unit_journal's enum and resetFailedOnlyUnits,
+//     and the script re-validates against its own copies: either refuses alone. In particular
 //     it can never run `systemctl reset-failed` with no unit, which clears
 //     every unit on the machine.
 //   - Start, stop, restart or reload anything. reset-failed clears a record;
@@ -50,7 +50,7 @@ func init() {
 		Machine:     true,
 		Description: "Clear systemd's failed record for one unit from a compiled list (systemctl reset-failed), reporting its state before and after; starts, stops and restarts nothing.",
 		Params: []ParamSpec{
-			{Name: "unit", Type: ParamEnum, Required: true, Values: unitJournalUnits},
+			{Name: "unit", Type: ParamEnum, Required: true, Values: resetFailedUnits()},
 		},
 
 		Script: &ScriptSpec{
@@ -63,6 +63,27 @@ func init() {
 		// Three local systemctl calls; the script bounds each at 20 seconds.
 		Timeout: 2 * time.Minute,
 	})
+}
+
+// resetFailedOnlyUnits (cloud-init's five stage services on Ubuntu 26.04) can
+// be cleared and are never read by unit_journal: a
+// server this platform made can show a cloud-init unit failed after a power
+// cycle, and with root login off nothing else clears the record. A cloud-init
+// journal can hold a generated password and the authorised keys, so reading
+// one waits on its own masking; clearing reads nothing. A MIRROR of
+// CLEAR_ONLY in reset_failed_unit.sh and of CLEAR_ONLY_UNITS on the plane.
+var resetFailedOnlyUnits = []string{
+	"cloud-init-local",
+	"cloud-init-network",
+	"cloud-init-main",
+	"cloud-config",
+	"cloud-final",
+}
+
+// resetFailedUnits is every unit the word clears: unit_journal's, then the
+// clear-only ones.
+func resetFailedUnits() []string {
+	return append(append([]string(nil), unitJournalUnits...), resetFailedOnlyUnits...)
 }
 
 // resetFailedUnitScript is the shipped script, site-root relative.

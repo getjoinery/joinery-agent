@@ -16,12 +16,12 @@ func TestResetFailedUnitTakesOnlyAUnitFromTheList(t *testing.T) {
 	if !ok {
 		t.Fatal("reset_failed_unit should be registered")
 	}
-	for _, unit := range unitJournalUnits {
+	for _, unit := range resetFailedUnits() {
 		if _, err := Validate(p.Params, map[string]interface{}{"unit": unit}); err != nil {
 			t.Errorf("%q is in the compiled list and must validate: %v", unit, err)
 		}
 	}
-	for _, bad := range []string{"sshd", "mysql", "man-db.service", "man-db ; reboot", "*", "", "--all"} {
+	for _, bad := range []string{"sshd", "mysql", "man-db.service", "man-db ; reboot", "*", "", "--all", "cloud-config.target", "cloud-init.target", "cloud-init-hotplugd", "cloud-init"} {
 		if _, err := Validate(p.Params, map[string]interface{}{"unit": bad}); err == nil {
 			t.Errorf("unit %q must be refused: the list is the whole vocabulary", bad)
 		}
@@ -38,7 +38,9 @@ func TestResetFailedUnitTakesOnlyAUnitFromTheList(t *testing.T) {
 	}
 }
 
-// The unit that can be asked why is the unit that can be cleared: one list.
+// The unit that can be asked why can be cleared, and so can the five
+// cloud-init units, whose journals unit_journal must never offer: they can
+// hold a generated password and the authorised keys.
 func TestResetFailedUnitSharesUnitJournalsList(t *testing.T) {
 	reset, _ := Lookup("reset_failed_unit")
 	journal, _ := Lookup("unit_journal")
@@ -53,12 +55,21 @@ func TestResetFailedUnitSharesUnitJournalsList(t *testing.T) {
 			b = ps.Values
 		}
 	}
-	if len(a) == 0 || len(a) != len(b) {
-		t.Fatalf("the two words must offer the same units: %v vs %v", a, b)
+	if len(b) == 0 || len(a) != len(b)+len(resetFailedOnlyUnits) {
+		t.Fatalf("reset_failed_unit offers unit_journal's units and the clear-only ones: %v vs %v", a, b)
 	}
-	for i := range a {
+	for i := range b {
 		if a[i] != b[i] {
 			t.Fatalf("unit lists diverge at %d: %q vs %q", i, a[i], b[i])
+		}
+	}
+	want := []string{"cloud-init-local", "cloud-init-network", "cloud-init-main", "cloud-config", "cloud-final"}
+	for i, unit := range want {
+		if a[len(b)+i] != unit {
+			t.Fatalf("clear-only unit %d is %q, want %q", i, a[len(b)+i], unit)
+		}
+		if _, err := Validate(journal.Params, map[string]interface{}{"unit": unit}); err == nil {
+			t.Errorf("unit_journal must refuse %q: a cloud-init journal is not read", unit)
 		}
 	}
 }
