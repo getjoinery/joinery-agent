@@ -183,6 +183,10 @@ var pinnedVocabulary = map[string]Class{
 	// SQL from the plane, no row read.
 	"schema_probe": ClassObserve,
 
+	// Counts of the site's vaults and unlock rows by kind: three fixed
+	// statements of count() aggregates, no row, user or scope name.
+	"vault_unlocker_counts": ClassObserve,
+
 	// One of the site's own pages rendered as a throwaway viewer; facts
 	// about the render, never the render.
 	"page_probe": ClassObserve,
