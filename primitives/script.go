@@ -348,19 +348,11 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 	// The value is resolved from the passwd database, never from a job: it is a
 	// property of the account this process runs as, and nothing on the wire can
 	// influence it.
-	cmd.Env = EnvWithHome(os.Environ())
-	if proxyURL != "" {
-		for _, name := range []string{"https_proxy", "HTTPS_PROXY"} {
-			cmd.Env = withEnv(cmd.Env, name, proxyURL)
-		}
-		for _, name := range []string{"no_proxy", "NO_PROXY", "all_proxy", "ALL_PROXY"} {
-			cmd.Env = withoutEnv(cmd.Env, name)
-		}
-	}
-	if siteHome != "" {
-		// A HOME the site user cannot read is a trap for anything it starts.
-		cmd.Env = withEnv(cmd.Env, "HOME", siteHome)
-	}
+	//
+	// A script that runs as the site's web user starts from nothing instead
+	// (scriptEnv): the agent's own environment carries its database password
+	// and its paths, and that script runs the site's code, plugins included.
+	cmd.Env = scriptEnv(os.Environ(), siteHome, proxyURL)
 
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -529,6 +521,50 @@ func EnvWithHome(env []string) []string {
 		home = u.HomeDir
 	}
 	return append(env, "HOME="+home)
+}
+
+// siteUserPath is the PATH a script run as the site's web user is given: the
+// one the site's own code gives a command it runs as that user
+// (DeploymentHelper::WEB_USER_ENV), so a word and an upgrade find the same
+// programs.
+const siteUserPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+// scriptEnv is the environment a script word's process starts with. A pure
+// function of what it is handed, so the rule below is tested without starting
+// anything.
+//
+// Run as root (siteHome empty), the script gets the agent's environment with a
+// HOME guaranteed, as EnvWithHome explains.
+//
+// Run as the site's web user (siteHome is that user's home), it gets NOTHING
+// of the agent's: a PATH, that HOME and a locale, the same three the site
+// gives a command it runs as the web user. The agent's unit loads
+// /etc/joinery-agent/joinery-agent.env, so its environment holds the database
+// password and the agent's own paths, and a script run as the web user loads
+// the site's code: for update_database, every active plugin's migrations.
+// Root's environment is not the web user's to read. No word that runs as the
+// site user reads a variable from it; each finds what it needs in the site's
+// own configuration.
+//
+// proxyURL, when set, is the loopback proxy a storage word on a quiet site
+// sends through (transferproxy.go); the variables that would steer libcurl
+// elsewhere are removed.
+func scriptEnv(agentEnv []string, siteHome, proxyURL string) []string {
+	var env []string
+	if siteHome != "" {
+		env = []string{"PATH=" + siteUserPath, "HOME=" + siteHome, "LANG=C.UTF-8"}
+	} else {
+		env = EnvWithHome(append([]string(nil), agentEnv...))
+	}
+	if proxyURL != "" {
+		for _, name := range []string{"https_proxy", "HTTPS_PROXY"} {
+			env = withEnv(env, name, proxyURL)
+		}
+		for _, name := range []string{"no_proxy", "NO_PROXY", "all_proxy", "ALL_PROXY"} {
+			env = withoutEnv(env, name)
+		}
+	}
+	return env
 }
 
 // siteUserName is the site's web user, the one the host converger hands the

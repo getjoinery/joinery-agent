@@ -352,6 +352,9 @@ var pinnedVocabulary = map[string]Class{
 	"provision_certificate": ClassOperate,
 
 	"apply_update": ClassOperate,
+	// The schema pass an apply runs after its swap, alone: the site's own
+	// update_database.php as the web user, no parameters, masked whole.
+	"update_database": ClassOperate,
 
 	// The managed-domain pair. Both operate, and for the same reason the SSH
 	// they replace was never observe: preparing a domain mints a DKIM key, and

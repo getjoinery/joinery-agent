@@ -60,6 +60,7 @@ func TestMaskedTranscriptsKeepThePlanesMarkers(t *testing.T) {
 		"refresh_site_containers": {"a run has started", "a run is already under way"},
 		"provision_certificate":   {"Issued LE certificate for demo.example.org (HTTP-01)", "No origin cert issued", "drop credentials at /etc/joinery/dns/cloudflare.ini"},
 		"apply_update":            {"SAME VERSION", "APPLY_RESULT: {\"outcome\":\"completed\",\"version_after\":\"0.8.768\"}"},
+		"update_database":         {"UPDATE_DATABASE_RESULT: {\"migrations\":[],\"schema_changes\":[\"Added column usr_users.usr_note\"]}", "Database update script successful<br>", "Database update script failed<br>", "update_database is already running in another process."},
 		"restore_database":        {"RESTORE_OK", "RESTORE_FAILED"},
 		"upload_backup":           {"UPLOAD_RESULT=ok", "UPLOAD_ENVELOPE=ok", "UPLOAD_BYTES=1234567", "UPLOAD_ATTEMPTS=2"},
 		"remove_site_certificate": {`{"name":"demo.example.org","letsencrypt":"removed","placeholder":"kept"}`},
