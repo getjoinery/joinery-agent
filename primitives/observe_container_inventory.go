@@ -58,9 +58,18 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/bin/bash",
 			ScriptPath:  containerInventoryScript,
-			Args:        nil,
-			StdinFrom:   nil,
-			Redact:      false,
+			Keep: &KeepSpec{Answer: &AnswerSpec{
+				Keys: []string{"containers", "engine", "generated_at"},
+				Paths: []string{
+					"containers.image",
+					"containers.security.filter",
+					"containers.mounts",
+					"containers.packages",
+					"containers.base_fixes",
+				},
+			}},
+			Args:      nil,
+			StdinFrom: nil,
 		},
 
 		// The engine's ps and one inspect for every container, each bounded at

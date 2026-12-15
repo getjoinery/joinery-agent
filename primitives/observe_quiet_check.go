@@ -67,7 +67,6 @@ func init() {
 			ScriptPath:  quietCheckScript,
 			ArgsFrom:    quietCheckArgs,
 			StdinFrom:   nil,
-			Redact:      false,
 		},
 
 		// A tail of two logs, a find over the session folder, a process list

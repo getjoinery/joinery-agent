@@ -53,9 +53,14 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/bin/bash",
 			ScriptPath:  netHealthScript,
-			Args:        nil,
-			StdinFrom:   nil,
-			Redact:      false,
+			Keep: &KeepSpec{Answer: &AnswerSpec{
+				Keys: []string{"listen_queues", "counters", "conntrack"},
+				Paths: []string{
+					"listen_queues.address",
+				}, // a listener's own bind address
+			}},
+			Args:      nil,
+			StdinFrom: nil,
 		},
 
 		// Ten seconds of sampling, two ss runs the script bounds at ten

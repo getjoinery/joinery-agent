@@ -129,13 +129,13 @@ func TestTheRECOVERYKEYLineReachesThePlane(t *testing.T) {
 	// every backup then refuses.
 	requirePHP(t)
 	root, verifier, _ := signedReporterRoot(t,
-		"<?php echo \"RECOVERY_KEY=proven 9c674ec8\\n\";\n")
+		"<?php echo \"RECOVERY_KEY=already fpr=\" . str_repeat('9c', 32) . \" proven=1\\n\";\n")
 
 	result, err := runRecoveryKeyReport(t, root, verifier)
 	if err != nil {
 		t.Fatalf("a verified reporting tool should execute: %v", err)
 	}
-	if !strings.Contains(result["output"].(string), "RECOVERY_KEY=proven") {
+	if !strings.Contains(result["output"].(string), "RECOVERY_KEY=already fpr="+strings.Repeat("9c", 32)+" proven=1\n") {
 		t.Error("the RECOVERY_KEY line did not reach the result")
 	}
 }

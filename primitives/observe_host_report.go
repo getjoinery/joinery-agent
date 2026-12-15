@@ -84,6 +84,27 @@ func init() {
 			// siteless machine it resolves against the support bundle, which
 			// lists it for the same reason.
 			ScriptPath: hostReportScript,
+			Keep: &KeepSpec{Answer: &AnswerSpec{
+				Keys: []string{"generated_at", "os", "disk"},
+				// Host configuration the plane compares or stores: root's
+				// authorised keys, the data root's escrow facts, the filter's hash,
+				// the base image the site containers were built from.
+				Paths: []string{
+					"root_ssh.keys.fingerprint",
+					"root_ssh.keys.key",
+					"root_ssh.keys.comment",
+					"data_root_encryption.identity",
+					"data_root_encryption.holder",
+					"data_root_encryption.recipient_fingerprint",
+					"data_root_encryption.box_fingerprint",
+					"data_root_encryption.box_sealed",
+					"site_security.filter",
+					"sshd.allow_users",
+					"sshd.password_authentication",
+					"site_refresh.base_id",
+					"site_refresh.holds.base",
+				},
+			}},
 
 			// No argv at all, and no stdin. The script reads nothing from its
 			// caller; a channel that exists is a channel someone will find a

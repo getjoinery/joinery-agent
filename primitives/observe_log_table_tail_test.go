@@ -54,6 +54,7 @@ func TestLogTableQueriesAreCompiledAndExcludeWhatTheSpecLeavesOut(t *testing.T) 
 		"outbox":           {"equ_queued_email_id", "equ_timestamp", "equ_sent_time", "equ_given_up_time", "equ_status", "equ_retry_count", "equ_service", "equ_template", "equ_entity_type", "equ_error", "to_domain", "from_domain"},
 		"mailbox_outcomes": {"hour", "to_domain", "iel_status", "messages"},
 		"mailbox_reports":  {"iel_inbound_email_log_id", "iel_create_time", "reporter_domain", "to_domain", "iel_destinations"},
+		"installs":         {"rin_release_install_id", "rin_create_time", "rin_from_version", "rin_to_version", "rin_outcome", "rin_detail"},
 	}
 	for _, word := range logTableNames {
 		query, spec, ok := logTableQuery(word)
@@ -722,5 +723,50 @@ func TestLogTableTailMailboxReads(t *testing.T) {
 	off := logTableEnv(t, "0", nil)
 	if _, err := runLogTableTail(context.Background(), off, mustValidate(t, "log_table_tail", map[string]interface{}{"table": "mailbox_outcomes"})); err == nil {
 		t.Error("the owner's switch refuses the mailbox reads too")
+	}
+}
+
+// table=installs (agent 1.149.4): the site's own install history, its detail
+// cut in the query and redacted as every row is; no commit or log column.
+func TestLogTableTailInstallHistory(t *testing.T) {
+	query, spec, ok := logTableQuery("installs")
+	if !ok || !strings.Contains(query, "left(rin_detail, 500) AS rin_detail") || !strings.Contains(query, "FROM rin_release_installs") {
+		t.Fatalf("the install history is read with its detail cut in the query: %s", query)
+	}
+	for _, column := range []string{"rin_core_commit", "rin_agent_commit", "rin_log_origin", "rin_log_index"} {
+		if strings.Contains(query, column) {
+			t.Errorf("%s is not selected: the plane has it from the release", column)
+		}
+	}
+	when := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	env := logTableEnv(t, "1", map[string]fakeRows{
+		"to_regclass": {columns: []string{"to_regclass"}, rows: [][]driver.Value{{"rin_release_installs"}}},
+		"FROM rin_release_installs": {columns: spec.columns, rows: [][]driver.Value{
+			{int64(12), when, "0.8.768", "0.8.769", "stopped", "Could not reach the upgrade source: https://jane:hunter2@updates.example.org timed out for jane.doe@example.org"},
+		}},
+	})
+	res, err := runLogTableTail(context.Background(), env, mustValidate(t, "log_table_tail", map[string]interface{}{"table": "installs"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := res["rows"].([]interface{})[0].(map[string]interface{})
+	detail, _ := row["rin_detail"].(string)
+	if row["rin_outcome"] != "stopped" || row["rin_to_version"] != "0.8.769" || !strings.Contains(detail, "Could not reach the upgrade source") {
+		t.Errorf("a row says what the update ended as and why: %v", row)
+	}
+	if strings.Contains(detail, "hunter2") || strings.Contains(detail, "jane.doe") {
+		t.Errorf("the reason is redacted on the node: %q", detail)
+	}
+
+	absent := logTableEnv(t, "1", map[string]fakeRows{
+		"to_regclass": {columns: []string{"to_regclass"}, rows: [][]driver.Value{{nil}}},
+	})
+	_, err = runLogTableTail(context.Background(), absent, mustValidate(t, "log_table_tail", map[string]interface{}{"table": "installs"}))
+	if err == nil || !strings.Contains(err.Error(), "no installs: its release is older than the install history") {
+		t.Errorf("a site whose release keeps no history says so, and does not blame a plugin: %v", err)
+	}
+	off := logTableEnv(t, "0", nil)
+	if _, err := runLogTableTail(context.Background(), off, mustValidate(t, "log_table_tail", map[string]interface{}{"table": "installs"})); err == nil {
+		t.Error("the owner's switch refuses the install history too")
 	}
 }

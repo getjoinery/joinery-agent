@@ -56,8 +56,8 @@ func TestLargestFilesIsAGatedRedactedReadOnlyScriptWord(t *testing.T) {
 	if p.Script.StdinFrom != nil {
 		t.Error("the walker reads no stdin")
 	}
-	if !p.Script.Redact {
-		t.Error("file names are text the node did not compose; they go through the redactor")
+	if p.Script.Keep != nil {
+		t.Error("file names are text the node did not compose: the word keeps nothing from the masker")
 	}
 	if p.Timeout < 2*time.Minute || p.Timeout > 10*time.Minute {
 		t.Errorf("a timeout of %v is outside two to ten minutes", p.Timeout)

@@ -37,8 +37,8 @@ func TestMailLogSummaryShape(t *testing.T) {
 	if len(p.Script.Args) != 1 || p.Script.Args[0] != "{hours}" || p.Script.ArgsFrom != nil || p.Script.StdinFrom != nil {
 		t.Errorf("argv must be the one {hours} slot and stdin empty: %v", p.Script.Args)
 	}
-	if p.Script.Redact {
-		t.Error("every value is compiled or pattern-checked; the redactor would mangle the domains")
+	if p.Script.Keep != nil {
+		t.Error("every value is compiled or pattern-checked: it keeps nothing, and the masker leaves a domain as it is")
 	}
 }
 

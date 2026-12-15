@@ -74,8 +74,8 @@ func TestResetFailedUnitShape(t *testing.T) {
 	if p.Run != nil || p.Script == nil {
 		t.Fatal("reset_failed_unit is a script word and nothing else")
 	}
-	if p.Script.Redact {
-		t.Error("it prints compiled states only; masking them would corrupt the answer to hide nothing")
+	if p.Script.Keep != nil {
+		t.Error("it prints compiled states only: it keeps nothing, and the masker leaves them as they are")
 	}
 	if p.Script.ScriptPath != resetFailedUnitScript || p.Script.Interpreter != "/bin/bash" {
 		t.Errorf("should invoke the shipped script under bash, got %q %q", p.Script.Interpreter, p.Script.ScriptPath)

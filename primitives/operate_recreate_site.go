@@ -52,8 +52,15 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/bin/bash",
 			ScriptPath:  recreateSiteScript,
-			Args:        []string{"{name}"},
-			StdinFrom:   nil,
+			Keep: &KeepSpec{Answer: &AnswerSpec{
+				Keys: []string{"site", "outcome", "down_seconds"},
+				Paths: []string{
+					"image_id",
+					"base_id",
+				}, // which image the site runs, and from which base
+			}},
+			Args:      []string{"{name}"},
+			StdinFrom: nil,
 		},
 
 		// The script's own bounds, summed: up to two minutes waiting out a

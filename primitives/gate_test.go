@@ -474,22 +474,75 @@ func TestLogAccessIsDeclaredNotAssumed(t *testing.T) {
 	}
 }
 
-// Redaction is set on exactly the script words that print text they did not
-// compose. Masking a compiled fact — a byte count, a unit state — would
-// corrupt an answer to hide nothing, and NOT masking free text would carry a
-// credential off the machine that produced it.
-func TestScriptRedactionIsDeliberate(t *testing.T) {
-	// apply_update: its transcript is the upgrader's and the database's text,
-	// and a failed migration can print a row's value.
-	redacting := map[string]bool{"unit_journal": true, "site_converger": true, "largest_files": true, "apply_update": true}
+// Every script word's output is masked (mask.go). A word leaves a value
+// unmasked only by declaring the line or the field, and each declaration is
+// pinned here: a new one is a decision about what leaves a node, not a detail
+// of a registration. A word not listed keeps nothing.
+func TestScriptOutputKeepIsDeliberate(t *testing.T) {
+	keeps := map[string]string{
+		"site_create":              "lines: ^SITE_AGENT_KEY=[0-9a-f]{16}$",
+		"site_install":             "lines: ^SITE_AGENT_KEY=[0-9a-f]{16}$",
+		"upload_backup":            "lines: ^(?:UPLOAD|ENVELOPE)_KEY=[A-Za-z0-9._/-]{1,512}$",
+		"restore_objects":          "lines: ^RESTORE_OBJECTS_WANT=[A-Za-z0-9][A-Za-z0-9._,-]*$",
+		"recovery_key_report":      "lines: ^RECOVERY_KEY=(?:already|none|invalid)(?: fpr=[0-9a-f]{64})?(?: proven=[01])?(?: pub=(?:[A-Za-z0-9+/]{43}=|[A-Za-z0-9+/]+==))?$ | ^RECOVERY_KEY_KIND=(?:xwing|x25519|none|invalid)$ | ^BACKUP_SITE_KEY=(?:xwing|x25519|none|unreadable|invalid)(?: retired=\\d{1,6})?$",
+		"host_report":              "answer: generated_at,os,disk keeps: root_ssh.keys.fingerprint,root_ssh.keys.key,root_ssh.keys.comment,data_root_encryption.identity,data_root_encryption.holder,data_root_encryption.recipient_fingerprint,data_root_encryption.box_fingerprint,data_root_encryption.box_sealed,site_security.filter,sshd.allow_users,sshd.password_authentication,site_refresh.base_id,site_refresh.holds.base",
+		"container_inventory":      "answer: containers,engine,generated_at keeps: containers.image,containers.security.filter,containers.mounts,containers.packages,containers.base_fixes",
+		"recreate_site":            "answer: site,outcome,down_seconds keeps: image_id,base_id",
+		"listening_sockets":        "answer: sockets,generated_at,truncated keeps: sockets.address",
+		"net_health":               "answer: listen_queues,counters,conntrack keeps: listen_queues.address",
+		"never_do_check":           "answer: findings,inventory,format keeps: inventory",
+		"page_probe":               "answer: page,status,structure_hash keeps: structure_hash",
+		"site_census":              "answer: files,tables,secrets keeps: files.*.digest,tables,secrets",
+		"install_security_updates": "answer: outcome,upgraded,upgrade_exit keeps: upgraded.from,upgraded.to",
+		"mailbox_status":           "answer: mailbox,domain,dns or: mailbox,corpus,policy keeps: dns.node.answer,dns.authoritative.answer,dns.authoritative.nameserver,corpus",
+		"mail_test_send":           "answer: domain,sent,transport keeps: from,to,token",
+		"managed_domain_prepare":   "answer: ok,dkim_ready,records keeps: records",
+		"unban_address":            "answer: jail,address,unbanned keeps: address",
+	}
+	seen := map[string]bool{}
 	for _, name := range Names() {
 		p, _ := Lookup(name)
 		if p.Script == nil {
 			continue
 		}
-		if p.Script.Redact != redacting[name] {
-			t.Errorf("script primitive %q sets Redact=%v, pinned as %v",
-				name, p.Script.Redact, redacting[name])
+		got := ""
+		if k := p.Script.Keep; k != nil {
+			var parts []string
+			if len(k.Lines) > 0 {
+				var ps []string
+				for _, re := range k.Lines {
+					s := re.String()
+					if !strings.HasPrefix(s, "^") || !strings.HasSuffix(s, "$") {
+						t.Errorf("%s keeps the line pattern %q, which does not fix the whole line", name, s)
+					}
+					ps = append(ps, s)
+				}
+				parts = append(parts, "lines: "+strings.Join(ps, " | "))
+			}
+			if k.Answer != nil {
+				// One common word must not make a line the answer.
+				if len(k.Answer.Keys) < 2 || (k.Answer.OrKeys != nil && len(k.Answer.OrKeys) < 2) {
+					t.Errorf("%s names its answer by fewer than two keys: a line holding one common word would be taken for it", name)
+				}
+				if len(k.Answer.Paths) == 0 {
+					t.Errorf("%s declares an answer and keeps nothing in it", name)
+				}
+				part := "answer: " + strings.Join(k.Answer.Keys, ",")
+				if len(k.Answer.OrKeys) > 0 {
+					part += " or: " + strings.Join(k.Answer.OrKeys, ",")
+				}
+				parts = append(parts, part+" keeps: "+strings.Join(k.Answer.Paths, ","))
+			}
+			got = strings.Join(parts, " ; ")
+		}
+		if got != keeps[name] {
+			t.Errorf("script primitive %q keeps\n  %s\npinned as\n  %s", name, got, keeps[name])
+		}
+		seen[name] = true
+	}
+	for name := range keeps {
+		if !seen[name] {
+			t.Errorf("the pin names %q, which is not a script word", name)
 		}
 	}
 }

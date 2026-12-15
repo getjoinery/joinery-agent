@@ -21,6 +21,10 @@
 //     already promises never to say who failed to log in or from where;
 //   - standalone opaque tokens (32 or more hex characters, or 32 or more
 //     base64 characters carrying digits and both cases), which become <token>.
+//   - the values a database error quotes (database.go): a key's value, the
+//     row a COPY stopped on, a failing row, an echoed statement and its bound
+//     parameters. These are cut by where they stand, since a name or a
+//     password hash has no shape.
 //
 // Version strings, timestamps, file paths, setting names and class names pass
 // through unchanged; the tests pin each of those as a non-mask, because a
@@ -97,9 +101,18 @@ var (
 	// method name. The bare any-address "[::]" is therefore left alone; it
 	// names nobody.
 	ipv6Compressed = regexp.MustCompile(`\b(?:[0-9a-fA-F]{1,4}:){1,7}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?`)
-	ipv6Leading    = regexp.MustCompile(`(^|[^A-Za-z0-9_:])::[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6}`)
+	// The \b at the end is what tells ::1 from a PostgreSQL cast: in
+	// 'sent'::character and now()::date the hex letters run on into a word.
+	ipv6Leading = regexp.MustCompile(`(^|[^A-Za-z0-9_:])::[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6}\b`)
 
 	// IPv4: four dotted octets. A version string has three parts.
+	systemdUnitName = regexp.MustCompile(`@[A-Za-z0-9:_.\\-]*\.(?:service|socket|timer|mount|target|slice|scope|path|device|automount|swap)$`)
+
+	// An IPv4 address written inside an IPv6 one (::ffff:203.0.113.9,
+	// 64:ff9b::203.0.113.9, 2001:db8::ffff:203.0.113.9), taken
+	// whole before the rules below can take half of it.
+	ipv4Mapped = regexp.MustCompile(`(^|[^A-Za-z0-9_:])(?:(?:[0-9a-fA-F]{1,4}:){1,6}:|::)(?:[0-9a-fA-F]{1,4}:){0,5}(?:\d{1,3}\.){3}\d{1,3}\b`)
+
 	ipv4 = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 
 	// Opaque tokens. Hex of 32 or more stands alone on word boundaries. The
@@ -123,6 +136,9 @@ func textWith(s string, ips bool) string {
 	if s == "" {
 		return s
 	}
+	// First, while the text is as the database wrote it: a later rule that
+	// masked half a row would leave the other half looking like prose.
+	s = databaseErrors(s)
 	s = urlUserinfo.ReplaceAllString(s, "${1}"+Mask+"@")
 	s = quotedKeyValue.ReplaceAllString(s, "${1}"+Mask+"${3}")
 	s = secretKeyHeader.ReplaceAllString(s, "${1}"+Mask)
@@ -130,8 +146,16 @@ func textWith(s string, ips bool) string {
 	s = credentialAssignment.ReplaceAllString(s, "${1}="+Mask)
 	s = upperKeyAssignment.ReplaceAllString(s, "${1}="+Mask)
 	s = bearerToken.ReplaceAllString(s, "${1}"+Mask)
-	s = email.ReplaceAllString(s, "<email>@${1}")
+	s = email.ReplaceAllStringFunc(s, func(m string) string {
+		// A systemd unit instance (postfix@-.service, postgresql@18-main.service)
+		// has an address's shape and is a unit's name.
+		if systemdUnitName.MatchString(m) {
+			return m
+		}
+		return "<email>" + m[strings.LastIndexByte(m, '@'):]
+	})
 	if ips {
+		s = ipv4Mapped.ReplaceAllString(s, "${1}<ip>")
 		s = ipv6Full.ReplaceAllString(s, "<ip>")
 		s = ipv6Compressed.ReplaceAllString(s, "<ip>")
 		s = ipv6Leading.ReplaceAllString(s, "${1}<ip>")
@@ -219,4 +243,24 @@ func fields(v interface{}) interface{} {
 		return t
 	}
 	return v
+}
+
+// CredentialName reports whether name is a credential's: one of secretKeys in
+// any case, or a name holding password, passwd, token or secret, which is the
+// name test credentialAssignment applies in text. For a caller that holds the
+// name and the value apart (a JSON field): the value under it is masked
+// whole, since a password has no shape.
+func CredentialName(name string) bool {
+	lower := strings.ToLower(name)
+	for _, k := range secretKeys {
+		if lower == k {
+			return true
+		}
+	}
+	for _, word := range []string{"password", "passwd", "token", "secret"} {
+		if strings.Contains(lower, word) {
+			return true
+		}
+	}
+	return false
 }

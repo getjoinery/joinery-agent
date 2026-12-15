@@ -56,6 +56,25 @@ import "time"
 // user's and relay sealer's submissions through sendmail carry the same
 // totals (site_counts): the same crowd, the same grade.
 //
+// And what the mail server said was wrong with itself (problems,
+// specs/agent_words_settings_journal_mail_update.md WP3; reviewed by
+// reviewer2 2026-12-14, B6-B8): how many times each of Postfix's programs
+// logged a warning, an error, a fatal or a panic, under one of eleven
+// compiled reasons, with the first and last minute. On four reasons a row may
+// name what failed: a service, a setting or a table file. That name is read
+// from the line and sent only when the machine's own configuration holds it
+// (postconf -n, postconf -M), so a caller learns a name file_head already
+// reads behind the same switch and never anything a sender put in a line. A
+// lookup key (often an address) and a setting's value are never read.
+//
+// And what is waiting to be sent (queue): how many messages in each queue,
+// the age of the oldest as one of four bands, and for deferred mail a count
+// per compiled reason. This queue holds the site's and its members' mail, so
+// there is no row per message: no queue id, sender, recipient, size or
+// receiving host, and no time finer than the band. A caller asking again and
+// again sees the totals move, which says roughly when mail was queued and
+// when it left; the same grade as site_counts above.
+//
 // What it cannot do:
 //
 //   - Name a unit, a file or a pattern. `hours` (1 to 168) is the only
@@ -91,7 +110,7 @@ func init() {
 	Register(Primitive{
 		Name:        "mail_log_summary",
 		Class:       ClassObserve,
-		Description: "What this machine's Postfix did with mail sent to the site over the last hours (1 to 168): connections, deliveries, deferrals, the handler's refusals and Postfix's refusals by compiled reason, and the newest 20 outcomes with their time and domains; never an address, IP, hostname or remote text. Also what became of mail the machine's own system accounts handed to Postfix (scheduled jobs, system notices), with the newest 10 and, for those only, whether it was to or from one of a fixed list of system names such as root at the site's own domain; mail the site, a person's account or a program connecting to the machine's own mail port submitted is numbers only. Refused unless the site's owner allows log access.",
+		Description: "What this machine's Postfix did with mail sent to the site over the last hours (1 to 168): connections, deliveries, deferrals, the handler's refusals and Postfix's refusals by compiled reason, and the newest 20 outcomes with their time and domains; never an address, IP, hostname or remote text. Also what became of mail the machine's own system accounts handed to Postfix (scheduled jobs, system notices), with the newest 10 and, for those only, whether it was to or from one of a fixed list of system names such as root at the site's own domain; mail the site, a person's account or a program connecting to the machine's own mail port submitted is numbers only. Refused unless the site's owner allows log access. Also how many times the mail server's own programs logged a warning, error, fatal or panic, per program and compiled reason, with the name of the server's own setting, table or service only when its configuration holds that name; and how many messages wait in each queue, the oldest one's age as a band and why deferred mail waits, as totals with no row per message.",
 		Params: []ParamSpec{
 			{Name: "hours", Type: ParamInt, Min: 1, Max: mailLogSummaryMaxHours},
 		},
@@ -102,11 +121,11 @@ func init() {
 			ScriptPath:  mailLogSummaryScript,
 			Args:        []string{"{hours}"},
 			// Every value the script prints is compiled or pattern-checked.
-			Redact:    false,
 			StdinFrom: nil,
 		},
 
-		// One journal read of at most 50,000 entries.
+		// One journal read of at most 50,000 entries, two reads of the
+		// configuration and one of the queue, each held to 15 seconds.
 		Timeout: 2 * time.Minute,
 	})
 }

@@ -61,7 +61,6 @@ func init() {
 			ScriptPath:  webWorkersScript,
 			ArgsFrom:    webWorkersArgs,
 			StdinFrom:   nil,
-			Redact:      false,
 		},
 
 		// Two loopback GETs the script bounds at eight seconds each, tried

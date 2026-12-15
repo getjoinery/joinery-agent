@@ -37,7 +37,7 @@ func init() {
 		Name:        "check_status",
 		Class:       ClassObserve,
 		Machine:     true,
-		Description: "The site's web root and domain, disk, memory, load, uptime, PostgreSQL liveness, Joinery version, database list, whether Server Manager is active, the site's plugins with their versions and what each plugin's host installer did here, the site's themes with their versions and which is active, how many script policy refusals, database errors and exceptions its error table took in the last day, how the site sends mail (service, sending domains, SMTP host and port, whether its credential is set, never a credential), the site's recorded plugin checks, the release keys the agent and the site trust, the PHP packages installed and whether each php-fpm runs the binary installed, the packages a package run left half done, and the state of the site's unseal daemon.",
+		Description: "The site's web root and domain, disk, memory, load, uptime, PostgreSQL liveness, Joinery version, database list, whether Server Manager is active, the site's plugins with their versions and what each plugin's host installer did here, the site's themes with their versions and which is active, how many script policy refusals, database errors and exceptions its error table took in the last day, how the site sends mail (service, sending domains, SMTP host and port, whether its credential is set, never a credential), a fixed list of the site's own on/off and choice settings each reduced to its shape (never a setting that holds a key, an address or free text), the site's recorded plugin checks, the release keys the agent and the site trust, the PHP packages installed and whether each php-fpm runs the binary installed, the packages a package run left half done, and the state of the site's unseal daemon.",
 		Params:      nil, // takes none, so any param at all is refused
 		Run:         runCheckStatus,
 	})
@@ -407,8 +407,19 @@ func collectDatabase(ctx context.Context, env *ExecEnv, result map[string]interf
 
 	// The site's themes from its own registry, as its plugins
 	// (observe_check_status_themes.go).
-	if themes, ok := collectThemes(ctx, db); ok {
+	themes, themesRead := collectThemes(ctx, db)
+	if themesRead {
 		result["themes"] = themes
+	}
+
+	// A closed list of the site's own settings, each reduced to its shape
+	// (observe_check_status_settings.go). A theme's name is checked against
+	// the list just read.
+	if !themesRead {
+		themes = nil
+	}
+	if settings, ok := collectStatusSettings(ctx, db, themes); ok {
+		result["settings"] = settings
 	}
 
 	// How many rows of each kind the site's error table took in the last day

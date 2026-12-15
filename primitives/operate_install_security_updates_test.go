@@ -42,8 +42,8 @@ func TestInstallSecurityUpdatesShape(t *testing.T) {
 	if p.Run != nil || p.Script == nil {
 		t.Fatal("install_security_updates is a script word and nothing else")
 	}
-	if p.Script.Redact {
-		t.Error("it prints package names, versions and service names only; masking them would corrupt the answer")
+	if p.Script.Keep == nil || p.Script.Keep.Answer == nil {
+		t.Error("it keeps the package versions: four dotted numbers would be masked as an address")
 	}
 	if p.Script.ScriptPath != installSecurityUpdatesScript || p.Script.Interpreter != "/bin/bash" {
 		t.Errorf("should invoke the shipped script under bash, got %q %q", p.Script.Interpreter, p.Script.ScriptPath)

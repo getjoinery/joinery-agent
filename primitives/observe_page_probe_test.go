@@ -22,7 +22,7 @@ func TestPageProbeTakesAPathAndAViewer(t *testing.T) {
 			t.Errorf("viewer %q must be refused", bad)
 		}
 	}
-	if p.Class != ClassObserve || p.Script == nil || p.Script.ScriptPath != pageProbeScript || p.Machine || p.RequiresLogAccess || p.Script.Redact {
+	if p.Class != ClassObserve || p.Script == nil || p.Script.ScriptPath != pageProbeScript || p.Machine || p.RequiresLogAccess || p.Script.Keep == nil {
 		t.Error("page_probe is a site observe script word printing compiled facts")
 	}
 	if len(p.Script.Args) != 2 || p.Script.Args[0] != "{page}" || p.Script.Args[1] != "{viewer}" {

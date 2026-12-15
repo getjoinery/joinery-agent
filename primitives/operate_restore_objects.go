@@ -86,6 +86,13 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/usr/bin/php",
 			ScriptPath:  "public_html/utils/restore_objects.php",
+			Keep: &KeepSpec{Lines: []*regexp.Regexp{
+				// The objects the restore still needs, which the plane signs links
+				// for. INTERIM: these are stored names of private uploads, and
+				// they stay on the wire only until backup storage names objects
+				// by something else (specs/agent_words_settings_journal_mail_update.md, O3).
+				regexp.MustCompile(`^RESTORE_OBJECTS_WANT=[A-Za-z0-9][A-Za-z0-9._,-]*$`),
+			}},
 			// It works only in backups/ and the site's own folders, all the web
 			// user's (chainkey.go), so it never runs as root.
 			AsSiteUser: true,

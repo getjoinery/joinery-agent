@@ -46,8 +46,8 @@ func TestUnbanAddressShape(t *testing.T) {
 	if !p.Machine {
 		t.Error("a Docker host runs fail2ban too; unban_address is a machine word")
 	}
-	if p.RequiresLogAccess || p.Run != nil || p.Script == nil || p.Script.Redact {
-		t.Error("a script word that reads nothing: no log switch, no redaction, no embedded body")
+	if p.RequiresLogAccess || p.Run != nil || p.Script == nil || p.Script.Keep == nil {
+		t.Error("a script word that reads nothing: no log switch, no embedded body, and it keeps the address it was given")
 	}
 	if p.Script.ScriptPath != unbanAddressScript || len(p.Script.Args) != 2 || p.Script.Args[0] != "{jail}" || p.Script.Args[1] != "{address}" {
 		t.Errorf("should run the shipped script with the two slots, got %q %v", p.Script.ScriptPath, p.Script.Args)

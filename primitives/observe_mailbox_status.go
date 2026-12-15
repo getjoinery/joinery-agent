@@ -81,8 +81,20 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/usr/bin/php",
 			ScriptPath:  mailboxStatusScript,
-			Args:        []string{"{domain}"},
-			AsSiteUser:  true,
+			Keep: &KeepSpec{Answer: &AnswerSpec{
+				Keys:   []string{"mailbox", "domain", "dns"},
+				OrKeys: []string{"mailbox", "corpus", "policy"},
+				// DNS answers for the node's own mail domains and the
+				// nameservers that gave them: public records, and the answer.
+				Paths: []string{
+					"dns.node.answer",
+					"dns.authoritative.answer",
+					"dns.authoritative.nameserver",
+					"corpus", // the spam filter's counts and times, some named for the words ("tokens") it learned
+				},
+			}},
+			Args:       []string{"{domain}"},
+			AsSiteUser: true,
 		},
 
 		// The domain rows, a few DNS lookups to the zone's nameservers.

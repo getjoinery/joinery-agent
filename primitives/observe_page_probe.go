@@ -58,8 +58,14 @@ func init() {
 			// (the platform's rule that root runs only its own listed tools).
 			AsSiteUser: true,
 			ScriptPath: pageProbeScript,
-			Args:       []string{"{page}", "{viewer}"},
-			StdinFrom:  nil,
+			Keep: &KeepSpec{Answer: &AnswerSpec{
+				Keys: []string{"page", "status", "structure_hash"},
+				Paths: []string{
+					"structure_hash",
+				},
+			}},
+			Args:      []string{"{page}", "{viewer}"},
+			StdinFrom: nil,
 		},
 		Timeout: 3 * time.Minute,
 	})

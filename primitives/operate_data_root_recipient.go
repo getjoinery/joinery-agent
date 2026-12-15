@@ -5,8 +5,12 @@ import (
 	"time"
 )
 
-// A recovery public key as the Backups page shows it: 32 bytes, base64.
-var recoveryPublicKeyPattern = regexp.MustCompile(`^[A-Za-z0-9+/]{43}=$`)
+// A recovery public key as the Backups page shows it: an X-Wing key, 1216
+// bytes, which is 1622 base64 characters and two of padding. It is the shape
+// joinery_data_root.sh recipient takes and the only one the break-glass copy
+// is sealed to. Written as two runs because the regexp engine takes no repeat
+// count over 1000.
+var recoveryPublicKeyPattern = regexp.MustCompile(`^[A-Za-z0-9+/]{811}[A-Za-z0-9+/]{811}==$`)
 
 // data_root_recipient: the recovery public key this machine's encrypted data
 // root's break-glass copy is sealed to (specs/hosted_data_promise_disk_encryption.md
@@ -32,7 +36,7 @@ func init() {
 		Quiet:       QuietAny,
 		Description: "Set the recovery public key this machine's encrypted data root is sealed to.",
 		Params: []ParamSpec{
-			{Name: "public_key", Type: ParamString, Required: true, MaxLen: 44, Pattern: recoveryPublicKeyPattern},
+			{Name: "public_key", Type: ParamString, Required: true, MaxLen: 1624, Pattern: recoveryPublicKeyPattern},
 		},
 		Script: &ScriptSpec{
 			Interpreter: "/bin/bash",

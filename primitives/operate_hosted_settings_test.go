@@ -244,7 +244,8 @@ func TestBothScriptsReadStdinAndNothingInArgv(t *testing.T) {
 			`"state":"trial"`},
 		{"hosted_ai_settings", hostedAiSettingsScript,
 			map[string]interface{}{"api_key": "sk-test-123"},
-			`"api_key":"sk-test-123"`},
+			// The fixture echoes its stdin; a key a script printed is masked before it leaves.
+			`"api_key":"********"`},
 	} {
 		root, verifier := signedScriptRoot(t, tc.script,
 			"<?php echo 'argc=', $argc-1, \"\\n\", stream_get_contents(STDIN), \"\\n\";")

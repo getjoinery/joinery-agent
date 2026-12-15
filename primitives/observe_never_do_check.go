@@ -61,8 +61,16 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/bin/bash",
 			ScriptPath:  neverDoCheckScript,
-			Args:        nil,
-			StdinFrom:   nil,
+			Keep: &KeepSpec{Answer: &AnswerSpec{
+				Keys: []string{"findings", "inventory", "format"},
+				// The baseline the plane compares run to run: key fingerprints
+				// and listening ports. Masked, two keys would read as one.
+				Paths: []string{
+					"inventory",
+				},
+			}},
+			Args:      nil,
+			StdinFrom: nil,
 		},
 
 		// The setuid walk is the long part: every file on every local

@@ -71,6 +71,14 @@ func init() {
 			// signed manifest rather than the site-root one — the artifact that
 			// shipped it is the artifact that speaks for it.
 			ScriptPath: managedDomainPrepareScript,
+			Keep: &KeepSpec{Answer: &AnswerSpec{
+				Keys: []string{"ok", "dkim_ready", "records"},
+				// The DNS records the plane publishes for the domain: an SPF
+				// address, a DMARC report mailbox, a DKIM public key.
+				Paths: []string{
+					"records",
+				},
+			}},
 
 			// The domain, and nothing else. Argv goes to the kernel as a list,
 			// so a domain containing a semicolon is a domain containing a

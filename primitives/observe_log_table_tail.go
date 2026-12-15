@@ -118,11 +118,22 @@ import (
 // the same kind mailbox_status already counts by the week. Who wrote, what
 // about, and to which address never leave. A site without the mailbox plugin
 // has no such table, and the word says so.
+//
+// `table: installs` (specs/agent_words_settings_journal_mail_update.md WP4;
+// agent 1.149.4). The site's own install history (rin_release_installs): each
+// update it ran, the version it came from and went to, what it ended as
+// (installed, rolled_back, refused, stopped) and why, cut to 500 characters
+// and redacted as every row is. It answers "did an update this node ran by
+// itself stop, and why", which no transcript on the plane can. The commit
+// and release-log columns are not selected. Reach: the same grade as
+// table=errors, behind the same switch (reviewer2, 2026-12-14); a failed
+// migration's message does not reach rin_detail, since a rollback writes the
+// step it rolled back at plus only what the upgrade's own stop recorded.
 func init() {
 	Register(Primitive{
 		Name:        "log_table_tail",
 		Class:       ClassObserve,
-		Description: "The newest rows of one of the site's own log tables (logins, requests, events, form_errors, webhooks, errors) or of its outbox (when it sent mail, which template, to which domain; never an address, subject or body, never members' own mail), or of its mailbox log as hourly counts per receiving domain and outcome (mailbox_outcomes) or the DMARC and TLS reports it filed (mailbox_reports; never a member's mail, sender, subject or address), from a compiled column list, redacted on the node, optionally only the last hours and only rows older than some hours, for events only one compiled kind of event (the vault's window rows), and for errors only one compiled kind of error (script policy refusals, database errors, exceptions); refused unless the site's owner allows log access.",
+		Description: "The newest rows of one of the site's own log tables (logins, requests, events, form_errors, webhooks, errors) or of its outbox (when it sent mail, which template, to which domain; never an address, subject or body, never members' own mail), or of its mailbox log as hourly counts per receiving domain and outcome (mailbox_outcomes) or the DMARC and TLS reports it filed (mailbox_reports; never a member's mail, sender, subject or address), from a compiled column list, redacted on the node, optionally only the last hours and only rows older than some hours, for events only one compiled kind of event (the vault's window rows), and for errors only one compiled kind of error (script policy refusals, database errors, exceptions); refused unless the site's owner allows log access. table=installs is the site's install history: each update it ran, from and to which version, what it ended as and why (500 characters, redacted).",
 		Params: []ParamSpec{
 			{Name: "table", Type: ParamEnum, Required: true, Values: logTableNames},
 			{Name: "rows", Type: ParamInt, Min: 1, Max: logEventMaxRows},
@@ -194,6 +205,9 @@ type logTable struct {
 	// optional marks a table only some sites have (a plugin's); the read
 	// checks it exists before asking for rows.
 	optional bool
+	// absent says why an optional table is missing, where that is not a
+	// plugin: the end of "this site has no WORD: ...".
+	absent string
 }
 
 // logTables is the closed list. The "left out" columns of the spec's table are
@@ -250,6 +264,16 @@ var logTables = map[string]logTable{
 		// nothing saying it is the site's.
 		where: "equ_is_member_mail IS NOT TRUE AND NOT (equ_is_member_mail IS NULL AND equ_template IS NULL AND equ_entity_type IS NULL)",
 		shape: shapeOutboxRow,
+	},
+	"installs": {
+		table:      "rin_release_installs",
+		columns:    []string{"rin_release_install_id", "rin_create_time", "rin_from_version", "rin_to_version", "rin_outcome", "rin_detail"},
+		timeColumn: "rin_create_time",
+		// The node keeps 4000 characters of why a run stopped; the start says which stop it was.
+		selects: map[string]string{"rin_detail": "left(rin_detail, 500) AS rin_detail"},
+		// The table arrives with the release that first keeps the history.
+		optional: true,
+		absent:   "its release is older than the install history",
 	},
 	"mailbox_outcomes": {
 		table:      "iel_inbound_email_logs",
@@ -322,7 +346,7 @@ func maskOutboxAddresses(s string) string {
 }
 
 // logTableNames is the enum, in a fixed order.
-var logTableNames = []string{"logins", "requests", "events", "form_errors", "webhooks", "errors", "outbox", "mailbox_outcomes", "mailbox_reports"}
+var logTableNames = []string{"logins", "requests", "events", "form_errors", "webhooks", "errors", "outbox", "mailbox_outcomes", "mailbox_reports", "installs"}
 
 // logTableExcludedColumns are the columns the spec leaves out and why; the
 // gate is that none appears in any query this file builds.
@@ -346,6 +370,12 @@ var logTableExcludedColumns = []string{
 	"equ_once_key",
 	"equ_entity_id",
 	"equ_ers_recurring_email_log_id",
+
+	// The install history: what the plane already has from the release itself.
+	"rin_core_commit",
+	"rin_agent_commit",
+	"rin_log_origin",
+	"rin_log_index",
 
 	// The mailbox log: a message's subject, its sender's and receiver's
 	// whole address are in no query (the two domain expressions name the
@@ -496,7 +526,11 @@ func runLogTableTail(ctx context.Context, env *ExecEnv, p Params) (map[string]in
 			return nil, fmt.Errorf("checking for %s: %v", spec.table, err)
 		}
 		if !present.Valid {
-			return nil, refusedf("this site has no %s: the plugin that writes it is not installed here", word)
+			why := "the plugin that writes it is not installed here"
+			if spec.absent != "" {
+				why = spec.absent
+			}
+			return nil, refusedf("this site has no %s: %s", word, why)
 		}
 	}
 	rows, err := db.QueryContext(ctx, query, args...)

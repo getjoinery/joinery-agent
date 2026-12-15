@@ -81,7 +81,6 @@ func init() {
 			Args: []string{"{site}", "{lines}"},
 
 			// The converger log is text this machine did not compose.
-			Redact: true,
 
 			StdinFrom: nil,
 		},

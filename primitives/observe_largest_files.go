@@ -54,7 +54,6 @@ func init() {
 
 			// File names are text the node did not compose: a name can carry
 			// an address or a token, so they go through the redactor.
-			Redact: true,
 		},
 
 		// A walk of a large tree on a small box is minutes on a cold cache.

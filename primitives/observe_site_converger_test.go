@@ -75,8 +75,8 @@ func TestSiteConvergerIsGatedRedactedAndRunsItsScript(t *testing.T) {
 	if p.Run != nil || p.Script == nil {
 		t.Fatal("site_converger is a script word with no embedded Run")
 	}
-	if !p.Script.Redact {
-		t.Error("the converger log is text this node did not compose; it is masked here or it leaves unmasked")
+	if p.Script.Keep != nil {
+		t.Error("the converger log is text this node did not compose: the word keeps nothing from the masker")
 	}
 	if p.Script.ScriptPath != siteConvergerScript || p.Script.Interpreter != "/bin/bash" {
 		t.Errorf("should run %q under /bin/bash, got %q under %q", siteConvergerScript, p.Script.ScriptPath, p.Script.Interpreter)

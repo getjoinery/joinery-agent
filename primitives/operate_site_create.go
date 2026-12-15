@@ -100,6 +100,7 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/bin/bash",
 			ScriptPath:  siteInstallScript,
+			Keep:        siteAgentKeyKeep,
 			Release:     func(_ context.Context, _ *ExecEnv, p Params) (string, error) { return p.String("release"), nil },
 			ArgsFrom:    siteCreateArgv,
 			StdinFrom:   siteCreateStdin,

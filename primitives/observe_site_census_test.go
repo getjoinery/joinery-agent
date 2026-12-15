@@ -30,8 +30,8 @@ func TestSiteCensusIsAReadOnlyWordThePlaneCannotSteer(t *testing.T) {
 	if len(p.Script.Args) != 0 || p.Script.ArgsFrom != nil || p.Script.StdinFrom != nil {
 		t.Error("the census takes no arguments and no stdin")
 	}
-	if p.Script.Redact {
-		t.Error("the census is not redacted: a masked digest compares equal to any other")
+	if p.Script.Keep == nil || p.Script.Keep.Answer == nil {
+		t.Error("the census keeps its digests: a masked digest compares equal to any other")
 	}
 	if owner := owningArtifact(p.Script.ScriptPath); owner != "" {
 		t.Errorf("the census script resolved to artifact %q; it must verify against the site-root manifest", owner)

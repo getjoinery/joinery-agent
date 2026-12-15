@@ -92,7 +92,6 @@ func init() {
 			// line still parses on the plane (TestApplyUpdateTranscriptIsMasked).
 			// Known loss: a digest in a 'did not verify' refusal reads <token>
 			// and an upgrade source named by address reads <ip>.
-			Redact: true,
 
 			StdinFrom: nil,
 		},

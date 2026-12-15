@@ -37,7 +37,15 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/usr/bin/php",
 			ScriptPath:  "maintenance_scripts/sysadmin_tools/site_census.php",
-			Args:        []string{},
+			Keep: &KeepSpec{Answer: &AnswerSpec{
+				Keys: []string{"files", "tables", "secrets"},
+				Paths: []string{
+					"files.*.digest",
+					"tables",  // a count per table, and a table may be named for the tokens it holds
+					"secrets", // counts and the canary's word, under a name that reads like a credential's
+				}, // what two censuses are compared by
+			}},
+			Args: []string{},
 
 			// As the site's web user, never root: this script loads the site,
 			// so it runs the site's code. Backups run as the same user, so it

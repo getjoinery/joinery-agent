@@ -1,5 +1,7 @@
 package primitives
 
+import "regexp"
+
 // recovery_key_report: which backup recovery key this node holds.
 //
 // It exists because of a hole this transport had and could not see. Every backup
@@ -38,6 +40,15 @@ func init() {
 			// (the platform's rule that root runs only its own listed tools).
 			AsSiteUser: true,
 			ScriptPath: "maintenance_scripts/sysadmin_tools/set_recovery_key.php",
+			Keep: &KeepSpec{Lines: []*regexp.Regexp{
+				// The report's three lines. The fingerprint and the public key are
+				// the answer; the redactor would mask both. The long key's length
+				// is bounded by the masker's cap on a kept line, not here: the
+				// regexp engine takes no repeat count over 1000.
+				regexp.MustCompile(`^RECOVERY_KEY=(?:already|none|invalid)(?: fpr=[0-9a-f]{64})?(?: proven=[01])?(?: pub=(?:[A-Za-z0-9+/]{43}=|[A-Za-z0-9+/]+==))?$`),
+				regexp.MustCompile(`^RECOVERY_KEY_KIND=(?:xwing|x25519|none|invalid)$`),
+				regexp.MustCompile(`^BACKUP_SITE_KEY=(?:xwing|x25519|none|unreadable|invalid)(?: retired=\d{1,6})?$`),
+			}},
 			// --report is the only mode this primitive may ask for. It is a
 			// literal, not a parameter: a mode the plane could choose is a mode
 			// a compromised plane could choose, and the other modes are gone

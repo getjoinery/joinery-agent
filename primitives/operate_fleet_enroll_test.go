@@ -155,8 +155,11 @@ func TestFleetEnrollScriptReadsStdinAndNothingInArgv(t *testing.T) {
 	if !strings.Contains(output, "argc=0") {
 		t.Errorf("nothing should reach argv. Output: %q", output)
 	}
-	if !strings.Contains(output, `"secret_key":"secret_abcdefgh12345678"`) {
-		t.Errorf("the composed object should arrive on stdin. Output: %q", output)
+	// The script here echoes what it read, which no shipped script does; the
+	// echo shows the object arrived, and that a key a script printed by
+	// mistake is masked before it leaves.
+	if !strings.Contains(output, `"public_key":"public_abcdefgh12345678","secret_key":"********"`) {
+		t.Errorf("the composed object should arrive on stdin, and its secret leave masked. Output: %q", output)
 	}
 }
 

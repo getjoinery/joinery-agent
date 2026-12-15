@@ -54,8 +54,18 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/usr/bin/php",
 			ScriptPath:  mailTestSendScript,
-			Args:        []string{"{domain}"},
-			AsSiteUser:  true,
+			Keep: &KeepSpec{Answer: &AnswerSpec{
+				Keys: []string{"domain", "sent", "transport"},
+				// The probe's own compiled sender, the probe mailbox, and the
+				// token the plane looks for at the receiver.
+				Paths: []string{
+					"from",
+					"to",
+					"token",
+				},
+			}},
+			Args:       []string{"{domain}"},
+			AsSiteUser: true,
 		},
 
 		Timeout: 2 * time.Minute,

@@ -24,8 +24,6 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
-
-	"joinery-agent/redact"
 )
 
 // processGroupWaitDelay bounds how long Wait lingers on an output pipe held
@@ -126,21 +124,12 @@ type ScriptSpec struct {
 	// 443, for a word whose storage the agent cannot name.
 	StorageHosts func(params Params) []string
 
-	// Redact runs the node's redactor over this script's output before it is
-	// returned, the way site_log runs it over a log tail.
-	//
-	// Off by default, and deliberately: the script words in this vocabulary
-	// print COMPILED facts — a unit state, a byte count, a version — and
-	// masking those would corrupt an answer to hide nothing. It is set only
-	// where a script prints text it did not compose, which today is three
-	// words: unit_journal, whose journal lines carry whatever the unit logged,
-	// site_converger, whose log lines carry whatever a site's installers
-	// printed, and largest_files, whose file names are whatever people named
-	// their files.
-	//
-	// The redactor masks values in place and never introduces a quote or a
-	// backslash, so a script that prints JSON still prints JSON afterwards.
-	Redact bool
+	// Keep declares the only parts of this script's output that leave this
+	// machine unmasked. Nil, which is nearly every word: nothing is kept, and
+	// the whole output is masked (mask.go). There is no way to switch masking
+	// off; a word that needs a value the redactor would mask declares exactly
+	// that line or that field, and TestScriptOutputKeepIsDeliberate pins it.
+	Keep *KeepSpec
 
 	// StdinFrom builds what the script reads on standard input, from validated
 	// params. Nil means the script gets no stdin.
@@ -378,14 +367,13 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 	cmd.Stderr = &out
 	runErr := cmd.Run()
 
-	text, dropped := capOutput(out.Bytes(), p.Script.outputCap())
-	// Redaction happens HERE, on the node, before the bytes are anywhere a
-	// caller can see them: not in the result the plane posts, not in the agent
-	// log, not in an error. The cap is applied first so the redactor's cost is
-	// bounded by the same figure everything else here is.
-	if p.Script.Redact {
-		text = redact.Text(text)
-	}
+	text, cut := capOutputAt(out.Bytes(), p.Script.outputCap())
+	dropped := cut != nil
+	// Masking happens HERE, on the node, for every script word, before the
+	// bytes are anywhere a caller can see them: not in the result the plane
+	// posts, not in the agent log, not in an error. The cap is applied first so
+	// the masker's cost is bounded by the same figure everything else here is.
+	text = maskOutput(text, p.Script.Keep, cut)
 	if ranSignedCopy != "" {
 		text = "Ran the signed copy of " + p.Script.ScriptPath + ", because the file on disk has been edited since it was signed (" +
 			ranSignedCopy + "). The release this builds carries the edited file, which runs from the next publish on.\n\n" + text
@@ -468,23 +456,31 @@ func resolveArgs(template []string, params Params) ([]string, error) {
 // caller also reports output_bytes, and the two together let a reader tell a
 // slightly-over run from one that produced megabytes.
 func capOutput(b []byte, max int) (string, bool) {
+	text, cut := capOutputAt(b, max)
+	return text, cut != nil
+}
+
+// capOutputAt is capOutput, also saying where it cut (nil when it did not):
+// the masker drops the half line on each side, and must be told where the
+// sides are, not find them by the notice's words.
+func capOutputAt(b []byte, max int) (string, *capCut) {
 	if len(b) <= max {
-		return string(b), false
+		return string(b), nil
 	}
 
 	notice := fmt.Sprintf("\n\n[... %d bytes dropped by the agent's output cap ...]\n\n", len(b)-max)
 	room := max - len(notice)
 	if room <= 0 {
 		// A cap too small to hold the notice: keep the end, which is the half
-		// that carries the outcome.
-		return string(trimPartialRuneAtStart(b[len(b)-max:])), true
+		// that carries the outcome. The cut is at the start.
+		return string(trimPartialRuneAtStart(b[len(b)-max:])), &capCut{}
 	}
 
 	head := room / 4
 	tail := room - head
-	return string(trimPartialRuneAtEnd(b[:head])) +
-		notice +
-		string(trimPartialRuneAtStart(b[len(b)-tail:])), true
+	kept := string(trimPartialRuneAtEnd(b[:head]))
+	return kept + notice + string(trimPartialRuneAtStart(b[len(b)-tail:])),
+		&capCut{headEnd: len(kept), tailStart: len(kept) + len(notice)}
 }
 
 // trimPartialRuneAtEnd and trimPartialRuneAtStart drop a multi-byte character

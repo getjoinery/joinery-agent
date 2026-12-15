@@ -70,7 +70,6 @@ func init() {
 			// character set, and every number is a byte count. There is
 			// nothing here the redactor would mask and a masked byte count
 			// would be an answer corrupted to hide nothing.
-			Redact: false,
 		},
 
 		// Longer than the other observe words, and this is the reason: du over

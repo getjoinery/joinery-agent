@@ -57,9 +57,14 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/bin/bash",
 			ScriptPath:  listeningSocketsScript,
-			Args:        nil,
-			StdinFrom:   nil,
-			Redact:      false,
+			Keep: &KeepSpec{Answer: &AnswerSpec{
+				Keys: []string{"sockets", "generated_at", "truncated"},
+				Paths: []string{
+					"sockets.address",
+				}, // the bind address is the answer
+			}},
+			Args:      nil,
+			StdinFrom: nil,
 		},
 
 		// One ss and a cgroup read per holder; the script bounds ss at ten

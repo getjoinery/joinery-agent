@@ -50,8 +50,15 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/bin/bash",
 			ScriptPath:  installSecurityUpdatesScript,
-			Args:        nil,
-			StdinFrom:   nil,
+			Keep: &KeepSpec{Answer: &AnswerSpec{
+				Keys: []string{"outcome", "upgraded", "upgrade_exit"},
+				Paths: []string{
+					"upgraded.from",
+					"upgraded.to",
+				}, // package versions: four dotted numbers read as an address
+			}},
+			Args:      nil,
+			StdinFrom: nil,
 		},
 
 		// The script bounds itself: ten minutes waiting for another package

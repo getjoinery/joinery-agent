@@ -48,8 +48,8 @@ func TestRestartUnitShape(t *testing.T) {
 	if !p.Machine {
 		t.Error("a Docker host runs fail2ban and cron too; restart_unit is a machine word")
 	}
-	if p.RequiresLogAccess || p.Run != nil || p.Script == nil || p.Script.Redact {
-		t.Error("a script word that reads nothing: no log switch, no redaction, no embedded body")
+	if p.RequiresLogAccess || p.Run != nil || p.Script == nil || p.Script.Keep != nil {
+		t.Error("a script word that reads nothing: no log switch, nothing kept from the masker, no embedded body")
 	}
 	if p.Script.ScriptPath != restartUnitScript || len(p.Script.Args) != 1 || p.Script.Args[0] != "{unit}" {
 		t.Errorf("should run the shipped script with the one slot, got %q %v", p.Script.ScriptPath, p.Script.Args)

@@ -47,8 +47,8 @@ func TestNeverDoCheckIsAReadOnlyScriptWord(t *testing.T) {
 	if len(p.Script.Args) != 0 || p.Script.ArgsFrom != nil || p.Script.StdinFrom != nil {
 		t.Error("no argv and no stdin: an element here is a place for a wire value to appear")
 	}
-	if p.Script.Redact {
-		t.Error("the check prints only composed facts (paths, fingerprints, sizes); masking them hides nothing")
+	if p.Script.Keep == nil || p.Script.Keep.Answer == nil {
+		t.Error("the check keeps its inventory (key fingerprints, ports): masked, two keys would read as one")
 	}
 	if p.RequiresLogAccess {
 		t.Error("the check reads no site log")

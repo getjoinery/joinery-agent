@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -267,7 +268,9 @@ func TestQuietSiteWordIsHandedTheProxy(t *testing.T) {
 	t.Cleanup(func() { SiteStateDir = oldDir })
 	env := &ExecEnv{SiteRoot: site, Manifest: &recordingVerifier{accept: filepath.Join(site, script)}}
 	word := Primitive{Name: "t_carry", Class: ClassOperate, Quiet: QuietAny,
-		Script: &ScriptSpec{Interpreter: "/bin/bash", ScriptPath: script, AsSiteUser: true, ReachesStorage: true}}
+		Script: &ScriptSpec{Interpreter: "/bin/bash", ScriptPath: script, AsSiteUser: true, ReachesStorage: true,
+			// This test's own word prints the proxy it was handed, so the test can dial it.
+			Keep: &KeepSpec{Lines: []*regexp.Regexp{regexp.MustCompile(`^PROXY=\S+ UPPER=\S+ NO=\S+$`)}}}}
 	t.Setenv("no_proxy", "example.com")
 
 	run := func() string {

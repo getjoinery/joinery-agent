@@ -1,6 +1,8 @@
 package primitives
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,8 +60,8 @@ func TestUnitJournalBoundsTheLineCount(t *testing.T) {
 			t.Errorf("lines=%v must be refused; the cap is %d", bad, unitJournalMaxLines)
 		}
 	}
-	// Nothing else steers it: no window, no format, no path.
-	for _, key := range []string{"since", "until", "format", "file", "path", "grep"} {
+	// Nothing else steers it: no string moves the window, no format, no path, no search.
+	for _, key := range []string{"since", "until", "format", "file", "path", "grep", "pattern", "match", "after", "before"} {
 		if _, err := Validate(p.Params, map[string]interface{}{"unit": "man-db", key: "anything"}); err == nil {
 			t.Errorf("a job carrying %q must be refused; there is no pass-through", key)
 		}
@@ -72,8 +74,8 @@ func TestUnitJournalIsGatedAndRedacted(t *testing.T) {
 	if !p.RequiresLogAccess {
 		t.Error("unit_journal reads a log: without the switch it would read one the owner had switched off")
 	}
-	if p.Script == nil || !p.Script.Redact {
-		t.Error("the journal is text this node did not compose; it is masked here or it leaves unmasked")
+	if p.Script == nil || p.Script.Keep != nil {
+		t.Error("the journal is text this node did not compose: the word keeps nothing from the masker")
 	}
 	if p.Class != ClassObserve {
 		t.Errorf("unit_journal is observe, not %q — it reads, and clearing a unit is a different word", p.Class)
@@ -87,11 +89,8 @@ func TestUnitJournalIsGatedAndRedacted(t *testing.T) {
 	if p.Script.Interpreter != "/bin/bash" {
 		t.Errorf("the reader is a bash script; interpreter is %q", p.Script.Interpreter)
 	}
-	if p.Script.StdinFrom != nil || p.Script.ArgsFrom != nil {
-		t.Error("argv is the fixed template; nothing composes it from the environment")
-	}
-	if len(p.Script.Args) != 2 || p.Script.Args[0] != "{unit}" || p.Script.Args[1] != "{lines}" {
-		t.Errorf("argv should be the two validated slots, got %v", p.Script.Args)
+	if p.Script.StdinFrom != nil || p.Script.Args != nil || p.Script.ArgsFrom == nil {
+		t.Error("argv is the five positions unitJournalArgs composes; nothing reaches the script on stdin")
 	}
 	if p.Timeout > time.Minute {
 		t.Errorf("two local reads; a timeout of %v says otherwise", p.Timeout)
@@ -116,5 +115,57 @@ func TestUnitJournalReadsTheHostConverger(t *testing.T) {
 	p, _ := Lookup("unit_journal")
 	if _, err := Validate(p.Params, map[string]interface{}{"unit": "joinery-host-converger"}); err != nil {
 		t.Errorf("joinery-host-converger must validate: %v", err)
+	}
+}
+
+// The window is two integers in closed ranges and one enum word; the script
+// always gets five positions, each an enum word, an integer or "-".
+func TestUnitJournalWindowIsTwoIntegersAndAMarker(t *testing.T) {
+	p, _ := Lookup("unit_journal")
+	args := func(raw map[string]interface{}) ([]string, error) {
+		params, err := Validate(p.Params, raw)
+		if err != nil {
+			return nil, err
+		}
+		return p.Script.ArgsFrom(context.Background(), &ExecEnv{}, params)
+	}
+	for _, c := range []struct {
+		raw  map[string]interface{}
+		want string
+	}{
+		{map[string]interface{}{"unit": "cron"}, "cron - - - -"},
+		{map[string]interface{}{"unit": "cron", "lines": 50}, "cron 50 - - -"},
+		{map[string]interface{}{"unit": "cron", "ago_minutes": 0, "window_minutes": 1}, "cron - 0 1 -"},
+		{map[string]interface{}{"unit": "cron", "ago_minutes": 10080, "window_minutes": 60, "lines": 200}, "cron 200 10080 60 -"},
+		{map[string]interface{}{"unit": "joinery-host-converger", "window_minutes": 10080, "count": "not_run"}, "joinery-host-converger - - 10080 not_run"},
+		{map[string]interface{}{"unit": "cron", "count": "exit_70"}, "cron - - - exit_70"},
+	} {
+		got, err := args(c.raw)
+		if err != nil {
+			t.Errorf("%v should be taken: %v", c.raw, err)
+			continue
+		}
+		if len(got) != 5 || strings.Join(got, " ") != c.want {
+			t.Errorf("%v: argv %q, want %q", c.raw, strings.Join(got, " "), c.want)
+		}
+	}
+	for name, raw := range map[string]map[string]interface{}{
+		"a window of more than an hour that returns lines": {"unit": "cron", "window_minutes": 61},
+		"a week of lines":                       {"unit": "cron", "ago_minutes": 0, "window_minutes": 10080},
+		"a window ending more than a week back": {"unit": "cron", "ago_minutes": 10081, "window_minutes": 1},
+		"a negative offset":                     {"unit": "cron", "ago_minutes": -1},
+		"an empty window":                       {"unit": "cron", "window_minutes": 0},
+		"a counted window over a week":          {"unit": "cron", "window_minutes": 10081, "count": "not_run"},
+		"a marker that is not compiled":         {"unit": "cron", "count": "password"},
+		"a marker that is a pattern":            {"unit": "cron", "count": ".*"},
+		"a window given as text":                {"unit": "cron", "ago_minutes": "1 hour ago"},
+		"a window given as a time":              {"unit": "cron", "window_minutes": "@1700000000"},
+	} {
+		if _, err := args(raw); err == nil {
+			t.Errorf("%s must be refused", name)
+		}
+	}
+	if len(unitJournalCountMarkers) != 3 {
+		t.Errorf("a marker is a compiled pattern in the script and a privacy read; there are %d", len(unitJournalCountMarkers))
 	}
 }

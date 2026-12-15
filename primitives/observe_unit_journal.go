@@ -1,6 +1,10 @@
 package primitives
 
-import "time"
+import (
+	"context"
+	"strconv"
+	"time"
+)
 
 // unit_journal: why one systemd unit is in the state it is in — its state, the
 // result systemd recorded, its exit status, and the last N lines of its
@@ -29,6 +33,14 @@ import "time"
 // than the site's error log, and both are masked by the same redactor before
 // they leave.
 //
+// With a window (ago_minutes, window_minutes) the reach is larger and is said
+// plainly, here and to the owner: a window is at most an hour and an answer at
+// most 200 lines, and a caller may ask for any hour of the last week, so 10080
+// calls of one minute each read a unit's whole week, including the week
+// before a compromise. Same kind of text, same redactor, same switch as
+// before; only the amount grows. The owner's wording for the switch says "any
+// part of the last week, 200 lines at a time" (docs/management_node_log_access.md).
+//
 // What it cannot do:
 //
 //   - Name a unit. `unit` is an ENUM of twelve compiled names, and the script
@@ -36,9 +48,17 @@ import "time"
 //     There is no pattern, no "all units", no path, and no way to reach a
 //     unit that is not here — including sshd, whose journal is a list of who
 //     connected from where and is deliberately absent.
-//   - Read the whole journal. The line count is 1..200 in the enum spec and
-//     clamped again in the script; the script caps each line too, so the
-//     agent's 64 KiB output cap is never the thing that bounds the answer.
+//   - Read more than 200 lines in one answer, or anything older than a week.
+//     The line count is 1..200 in the spec and clamped again in the script;
+//     the script caps each line too, so the agent's 64 KiB output cap is
+//     never the thing that bounds the answer.
+//   - Move the window with a string. The window is two integers, minutes
+//     counted back from now, each in a closed range. The script turns them
+//     into the two ends in seconds itself; there is no since, until, format,
+//     file, path or grep, and no text of the caller's reaches journalctl.
+//   - Search. `count` is an ENUM of compiled markers, each a pattern compiled
+//     into the script; the answer is one number, and no line comes back with
+//     it. It is the only request that may span the whole week.
 //   - Read without the owner's leave. RequiresLogAccess: on a machine with a
 //     site, the dispatcher checks the agent_log_access switch before this word
 //     runs, and a switch that cannot be read reads OFF. On a machine with no
@@ -47,8 +67,8 @@ import "time"
 //     on the list carries a container's output. The one unit whose journal
 //     is about the sites' members (joinery-mail-gateway: sign-ins, addresses)
 //     is refused there (SitelessRefuses).
-//   - Carry anything unmasked. ScriptSpec.Redact runs the node's redactor over
-//     the script's output before it is returned — credentials, the personal
+//   - Carry anything unmasked. The node's redactor runs over the script's
+//     output before it is returned (mask.go), as for every script word — credentials, the personal
 //     half of an address, IP literals and opaque tokens are masked here, on
 //     the machine that produced them.
 //   - Change anything. systemctl show and journalctl are reads. Clearing a
@@ -62,10 +82,17 @@ func init() {
 		Name:        "unit_journal",
 		Class:       ClassObserve,
 		Machine:     true,
-		Description: "One unit's state, result, exit status and last journal lines, from a compiled list of units, redacted on the node; on a machine with a site, refused unless its owner allows log access.",
+		Description: "One unit's state, result, exit status and journal lines (the newest, or the first of a window of up to an hour anywhere in the last week, 200 lines at a time), or a count of one compiled marker over up to a week, from a compiled list of units, redacted on the node; on a machine with a site, refused unless its owner allows log access.",
 		Params: []ParamSpec{
 			{Name: "unit", Type: ParamEnum, Required: true, Values: unitJournalUnits},
 			{Name: "lines", Type: ParamInt, Min: 1, Max: unitJournalMaxLines},
+			// Where the window ends, in minutes back from now. Absent: now.
+			{Name: "ago_minutes", Type: ParamInt, Min: 0, Max: unitJournalMaxAgoMinutes},
+			// How long the window is. At most an hour when lines come back
+			// (unitJournalArgs refuses more); the whole week only for a count.
+			{Name: "window_minutes", Type: ParamInt, Min: 1, Max: unitJournalMaxAgoMinutes},
+			// One compiled marker, counted over the window; no line is returned.
+			{Name: "count", Type: ParamEnum, Values: unitJournalCountMarkers},
 		},
 		RequiresLogAccess: true,
 		// The mail apps gateway's journal names the members of the sites it
@@ -83,14 +110,14 @@ func init() {
 			Interpreter: "/bin/bash",
 			ScriptPath:  unitJournalScript,
 
-			// The only two things a caller supplies, both already validated
-			// against the spec above. A "{param}" slot can emit nothing but a
-			// value the enum or the range allowed.
-			Args: []string{"{unit}", "{lines}"},
+			// Five positions, always five: the unit, the line count, the two
+			// window integers and the marker, with "-" where the caller gave
+			// none. Every one is an enum word or an integer already checked
+			// against the spec above.
+			ArgsFrom: unitJournalArgs,
 
 			// The journal is the one thing in this vocabulary a script prints
 			// that the script did not compose.
-			Redact: true,
 
 			StdinFrom: nil,
 		},
@@ -129,7 +156,44 @@ var unitJournalUnits = []string{
 	"joinery-host-converger",
 }
 
+// unitJournalCountMarkers is the closed list of things `count` counts, and a
+// MIRROR of the MARKERS in unit_journal.sh and of UNIT_JOURNAL_COUNT_MARKERS
+// on the plane. A marker is a name here and a compiled pattern in the script:
+//
+//	not_run           a root script the platform refused to run as root
+//	installer_failed  an installer the runner reported as failed
+//	exit_70           a process that ended with exit status 70
+var unitJournalCountMarkers = []string{"not_run", "installer_failed", "exit_70"}
+
+// unitJournalArgs composes the script's five arguments, and refuses the one
+// combination the parameter ranges cannot: a window of more than an hour that
+// would return lines.
+func unitJournalArgs(_ context.Context, _ *ExecEnv, params Params) ([]string, error) {
+	slot := func(name string) string {
+		if !params.Has(name) {
+			return "-"
+		}
+		return strconv.FormatInt(params.Int(name), 10)
+	}
+	count := "-"
+	if params.Has("count") {
+		count = params.String("count")
+	}
+	if count == "-" && params.Has("window_minutes") && params.Int("window_minutes") > unitJournalMaxWindowMinutes {
+		return nil, refusedf("window_minutes is at most %d when lines are returned; a longer window is for count",
+			unitJournalMaxWindowMinutes)
+	}
+	return []string{params.String("unit"), slot("lines"), slot("ago_minutes"), slot("window_minutes"), count}, nil
+}
+
 const (
+	// unitJournalMaxAgoMinutes is a week: how far back a window may end, and
+	// how long a counted window may be.
+	unitJournalMaxAgoMinutes = 10080
+
+	// unitJournalMaxWindowMinutes is the longest window lines are read from.
+	unitJournalMaxWindowMinutes = 60
+
 	// unitJournalMaxLines is the agent's cap; the script clamps to the same
 	// figure, and the plane offers no more.
 	unitJournalMaxLines = 200

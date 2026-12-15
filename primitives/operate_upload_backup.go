@@ -106,6 +106,10 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/usr/bin/php",
 			ScriptPath:  "public_html/utils/upload_backup.php",
+			Keep: &KeepSpec{Lines: []*regexp.Regexp{
+				// The two remote object names the plane records for the backup.
+				regexp.MustCompile(`^(?:UPLOAD|ENVELOPE)_KEY=[A-Za-z0-9._/-]{1,512}$`),
+			}},
 			// It works only in backups/ and the site's own folders, all the web
 			// user's (chainkey.go), so it never runs as root.
 			AsSiteUser: true,

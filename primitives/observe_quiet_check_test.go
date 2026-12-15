@@ -28,7 +28,7 @@ func TestQuietCheckAsksForNothing(t *testing.T) {
 			t.Errorf("a job carrying %q must be refused", key)
 		}
 	}
-	if p.Script == nil || p.Run != nil || p.Script.ScriptPath != quietCheckScript || p.Script.Interpreter != "/bin/bash" || p.Script.Redact {
+	if p.Script == nil || p.Run != nil || p.Script.ScriptPath != quietCheckScript || p.Script.Interpreter != "/bin/bash" || p.Script.Keep != nil {
 		t.Fatal("quiet_check runs the one script it names")
 	}
 	for root, want := range map[string][]string{

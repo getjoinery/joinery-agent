@@ -53,8 +53,14 @@ func init() {
 		Script: &ScriptSpec{
 			Interpreter: "/bin/bash",
 			ScriptPath:  unbanAddressScript,
-			Args:        []string{"{jail}", "{address}"},
-			StdinFrom:   nil,
+			Keep: &KeepSpec{Answer: &AnswerSpec{
+				Keys: []string{"jail", "address", "unbanned"},
+				Paths: []string{
+					"address",
+				}, // the caller's own parameter, echoed
+			}},
+			Args:      []string{"{jail}", "{address}"},
+			StdinFrom: nil,
 		},
 
 		// Two fail2ban-client calls, each bounded at 20 seconds by the script.

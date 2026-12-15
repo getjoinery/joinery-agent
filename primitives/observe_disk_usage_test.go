@@ -57,9 +57,8 @@ func TestDiskUsageIsAnUngatedReadOnlyScriptWord(t *testing.T) {
 		t.Error("disk_usage reads no log and no content; gating it behind the log switch would " +
 			"make a size report look like a content read")
 	}
-	if p.Script.Redact {
-		t.Error("every string this word prints is a path it reduced itself; masking a byte count " +
-			"would corrupt an answer to hide nothing")
+	if p.Script.Keep != nil {
+		t.Error("every string this word prints is a path it reduced itself: it keeps nothing, and the masker leaves a compiled fact as it is")
 	}
 
 	// Allowed to be slow, and bounded anyway: du over a large tree on a small
