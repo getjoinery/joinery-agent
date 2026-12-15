@@ -37,7 +37,7 @@ func init() {
 		Name:        "check_status",
 		Class:       ClassObserve,
 		Machine:     true,
-		Description: "The site's web root and domain, disk, memory, load, uptime, PostgreSQL liveness, Joinery version, database list, whether Server Manager is active, the site's plugins with their versions and what each plugin's host installer did here, the site's themes with their versions and which is active, how many script policy refusals, database errors and exceptions its error table took in the last day, how the site sends mail (service, sending domains, SMTP host and port, whether its credential is set, never a credential), a fixed list of the site's own on/off and choice settings each reduced to its shape (never a setting that holds a key, an address or free text), the site's recorded plugin checks, the release keys the agent and the site trust, the PHP packages installed and whether each php-fpm runs the binary installed, the packages a package run left half done, and the state of the site's unseal daemon.",
+		Description: "The site's web root and domain, disk, memory, load, uptime, PostgreSQL liveness, Joinery version, database list, whether Server Manager is active, the site's plugins with their versions and what each plugin's host installer did here, the site's themes with their versions and which is active, how many of its scheduled tasks are switched on, failed their last run, have never run or have lost their code (counts, never a task's name), how many script policy refusals, database errors and exceptions its error table took in the last day, how the site sends mail (service, sending domains, SMTP host and port, whether its credential is set, never a credential), a fixed list of the site's own on/off and choice settings each reduced to its shape (never a setting that holds a key, an address or free text), the site's recorded plugin checks, the release keys the agent and the site trust, the PHP packages installed and whether each php-fpm runs the binary installed, the packages a package run left half done, and the state of the site's unseal daemon.",
 		Params:      nil, // takes none, so any param at all is refused
 		Run:         runCheckStatus,
 	})
@@ -374,6 +374,11 @@ func collectDatabase(ctx context.Context, env *ExecEnv, result map[string]interf
 	if err := db.QueryRowContext(ctx,
 		"SELECT stg_value FROM stg_settings WHERE stg_name = 'scheduled_tasks_last_cron_run'").Scan(&cronLastRun); err == nil && cronLastRun != "" {
 		result["cron_last_run"] = cronLastRun
+	}
+	// What the scheduled tasks themselves did, as four counts
+	// (observe_check_status_cron.go). Absent when the table cannot be read.
+	if health, ok := collectCronHealth(ctx, db); ok {
+		result["cron_health"] = health
 	}
 
 	// The site's plugin checks declared fleet_report, as its hourly Plugin
