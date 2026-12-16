@@ -103,6 +103,7 @@ func init() {
 					"data_root_encryption.box_sealed",
 					"site_security.filter",
 					"sshd.allow_users",
+					"sshd.deny_users",
 					"sshd.password_authentication",
 					"site_refresh.base_id",
 					"site_refresh.holds.base",

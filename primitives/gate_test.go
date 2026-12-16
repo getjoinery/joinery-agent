@@ -212,11 +212,6 @@ var pinnedVocabulary = map[string]Class{
 	// Operate: it changes who fail2ban holds off, and loses nothing.
 	"unban_address": ClassOperate,
 
-	// Root SSH login turned off for good on the machine
-	// (specs/implemented/beta_break_glass_root_access.md 5.3): no parameters, one value
-	// written, nothing removed. Operate: a setting changes, nothing is lost.
-	"disable_root_login": ClassOperate,
-
 	// A removed site's certificate (its Let's Encrypt lineage and placeholder),
 	// refused while any enabled site names it. Operate: nothing serves with
 	// it, and it is issued again by asking.
@@ -495,7 +490,7 @@ func TestScriptOutputKeepIsDeliberate(t *testing.T) {
 		"upload_backup":            "lines: ^(?:UPLOAD|ENVELOPE)_KEY=[A-Za-z0-9._/-]{1,512}$",
 		"restore_objects":          "lines: ^RESTORE_OBJECTS_WANT=[A-Za-z0-9][A-Za-z0-9._,-]*$",
 		"recovery_key_report":      "lines: ^RECOVERY_KEY=(?:already|none|invalid)(?: fpr=[0-9a-f]{64})?(?: proven=[01])?(?: pub=(?:[A-Za-z0-9+/]{43}=|[A-Za-z0-9+/]+==))?$ | ^RECOVERY_KEY_KIND=(?:xwing|x25519|none|invalid)$ | ^BACKUP_SITE_KEY=(?:xwing|x25519|none|unreadable|invalid)(?: retired=\\d{1,6})?$",
-		"host_report":              "answer: generated_at,os,disk keeps: addresses,root_ssh.keys.fingerprint,root_ssh.keys.key,root_ssh.keys.comment,data_root_encryption.identity,data_root_encryption.holder,data_root_encryption.recipient_fingerprint,data_root_encryption.box_fingerprint,data_root_encryption.box_sealed,site_security.filter,sshd.allow_users,sshd.password_authentication,site_refresh.base_id,site_refresh.holds.base",
+		"host_report":              "answer: generated_at,os,disk keeps: addresses,root_ssh.keys.fingerprint,root_ssh.keys.key,root_ssh.keys.comment,data_root_encryption.identity,data_root_encryption.holder,data_root_encryption.recipient_fingerprint,data_root_encryption.box_fingerprint,data_root_encryption.box_sealed,site_security.filter,sshd.allow_users,sshd.deny_users,sshd.password_authentication,site_refresh.base_id,site_refresh.holds.base",
 		"container_inventory":      "answer: containers,engine,generated_at keeps: containers.image,containers.security.filter,containers.mounts,containers.packages,containers.base_fixes",
 		"recreate_site":            "answer: site,outcome,down_seconds keeps: image_id,base_id",
 		"listening_sockets":        "answer: sockets,generated_at,truncated keeps: sockets.address",

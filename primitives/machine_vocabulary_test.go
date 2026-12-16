@@ -26,7 +26,6 @@ var pinnedMachineWords = []string{
 	"decommission_held_site",
 	"decommission_moved_site",
 	"decommission_site",
-	"disable_root_login",
 	"discard_copy",
 	"disk_usage",
 	"file_head",

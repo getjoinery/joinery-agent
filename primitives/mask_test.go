@@ -65,7 +65,6 @@ func TestMaskedTranscriptsKeepThePlanesMarkers(t *testing.T) {
 		"upload_backup":           {"UPLOAD_RESULT=ok", "UPLOAD_ENVELOPE=ok", "UPLOAD_BYTES=1234567", "UPLOAD_ATTEMPTS=2"},
 		"remove_site_certificate": {`{"name":"demo.example.org","letsencrypt":"removed","placeholder":"kept"}`},
 		"reboot_machine":          {`{"scheduled":true,"already_scheduled":false,"in_seconds":20,"boot_id_before":"1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed","refused":false,"reason":""}`},
-		"disable_root_login":      {`{"outcome":"disabled","permitrootlogin":"no","reason":""}`},
 		"hold_container":          {`{"container":"sa","action":"stop","done":true,"held":true,"state":"exited"}`},
 	} {
 		keep := keepOf(t, word)
