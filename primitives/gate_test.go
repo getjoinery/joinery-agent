@@ -40,6 +40,10 @@ var pinnedVocabulary = map[string]Class{
 	// This site's settings checks, a status and a reason word each
 	// (specs/site_validations_report.md WP3). Reads only.
 	"site_validations": ClassObserve,
+	// What the site's signature check says of its core and each plugin and
+	// theme folder, a verdict word each
+	// (specs/agent_recipes_and_vocabulary.md, 2026-12-10). Reads only.
+	"package_signatures": ClassObserve,
 	// How the first-boot install went, read off the logs it left. Observe: it
 	// reads a compiled-in list of files and takes no parameter — a path
 	// parameter would make it "read this file for me", whatever its name.
@@ -499,6 +503,7 @@ func TestScriptOutputKeepIsDeliberate(t *testing.T) {
 		"page_probe":               "answer: page,status,structure_hash keeps: structure_hash",
 		"site_census":              "answer: files,tables,secrets keeps: files.*.digest,tables,secrets",
 		"site_validations":         "answer: version,checks keeps: checks",
+		"package_signatures":       "answer: version,core,packages keeps: core,packages,unnamed",
 		"install_security_updates": "answer: outcome,upgraded,upgrade_exit keeps: upgraded.from,upgraded.to",
 		"mailbox_status":           "answer: mailbox,domain,dns or: mailbox,corpus,policy keeps: dns.node.answer,dns.authoritative.answer,dns.authoritative.nameserver,corpus",
 		"mail_test_send":           "answer: domain,sent,transport keeps: from,to,token",
