@@ -30,7 +30,7 @@ func init() {
 	Register(Primitive{
 		Name:        "request_publish",
 		Class:       ClassOperate,
-		Description: "Have this management node republish the release it runs and roll it out to its own nodes (none, the first stage, or all).",
+		Description: "Have this management node republish the release it runs and roll it out to its own nodes (none, the first in its order, or all).",
 		Params: []ParamSpec{
 			{Name: "deploy", Type: ParamEnum, Required: true, Values: []string{"none", "first", "all"}},
 		},
