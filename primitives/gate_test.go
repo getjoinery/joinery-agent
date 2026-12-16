@@ -426,6 +426,12 @@ var pinnedVocabulary = map[string]Class{
 	// number. The signing key it reads is root-only, and this is root's one
 	// reason to read it.
 	"publish_upgrade": ClassOperate,
+	// A management node, in its manager's rollout, republishes the release it
+	// runs and rolls it out to its own nodes; and says how that went as a
+	// status word, four counts and a reason word
+	// (specs/release_from_one_page.md WP4).
+	"request_publish": ClassOperate,
+	"rollout_status":  ClassObserve,
 
 	// The restore family. The destructive primitives, and the pin is doing more
 	// work here than anywhere else in this list: it is the line a reviewer
@@ -503,6 +509,8 @@ func TestScriptOutputKeepIsDeliberate(t *testing.T) {
 		"page_probe":               "answer: page,status,structure_hash keeps: structure_hash",
 		"site_census":              "answer: files,tables,secrets keeps: files.*.digest,tables,secrets",
 		"site_validations":         "answer: version,checks keeps: checks",
+		"request_publish":          "answer: ok,published keeps: version,published,deploy,reason",
+		"rollout_status":           "answer: status,passed,failed keeps: status,passed,failed,skipped,left_out,reason",
 		"package_signatures":       "answer: version,core,packages keeps: core,packages,unnamed",
 		"install_security_updates": "answer: outcome,upgraded,upgrade_exit keeps: upgraded.from,upgraded.to",
 		"mailbox_status":           "answer: mailbox,domain,dns or: mailbox,corpus,policy keeps: dns.node.answer,dns.authoritative.answer,dns.authoritative.nameserver,corpus",

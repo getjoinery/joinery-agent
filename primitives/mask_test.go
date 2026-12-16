@@ -168,6 +168,8 @@ func TestAnswersOfTheWordsThatDeclareOne(t *testing.T) {
 		"page_probe":               `{"page":"/","status":200,"structure_hash":"` + hex64 + `"}`,
 		"site_census":              `CENSUS={"version":"0.8.1","tables":{"usr_users":3,"prt_password_reset_tokens":5},"secrets":{"canary":"ok","dead":0},"files":{"uploads":{"count":2,"digest":"` + hex64 + `"},".":{"count":1,"digest":"` + hex64 + `"}}}`,
 		"site_validations":         `VALIDATIONS={"version":1,"checks":[{"id":"stripe.live.webhook","status":"fail","reason":"missing_events","detail":["charge.dispute.created"]}]}`,
+		"request_publish":          `{"ok":true,"version":"0.8.781","published":"requested","deploy":"all"}`,
+		"rollout_status":           `{"status":"halted","passed":12,"failed":1,"skipped":2,"left_out":1,"reason":"node_failed"}`,
 		"package_signatures":       `SIGNATURES={"version":1,"core":"signed","packages":[{"kind":"plugin","name":"store","verdict":"unknown_key","retired":false}],"more":0,"unnamed":{"theme":{"unsigned":1}}}`,
 		"install_security_updates": `{"outcome":"upgraded","upgrade_exit":0,"upgraded":[{"package":"linux-image-generic","from":"6.8.0.45.45","to":"6.8.0.48.48"}]}`,
 		"mailbox_status":           `{"mailbox":"active","domain":"example.org","dns":[{"name":"example.org","node":{"answer":["v=spf1 ip4:203.0.113.9 -all"]},"authoritative":[{"nameserver":"198.51.100.7","answer":["v=DMARC1; rua=mailto:postmaster@example.org"]}]}]}`,
