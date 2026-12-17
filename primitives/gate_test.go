@@ -153,6 +153,12 @@ var pinnedVocabulary = map[string]Class{
 	// remote text; behind the owner's log switch.
 	"mail_log_summary": ClassObserve,
 
+	// Whether one named kernel module is loaded and what holds it
+	// (specs/agent_recipes_and_vocabulary.md, 2026-12-17). Observe, one name
+	// held to a module name's pattern: never a list, a size or an address;
+	// it asks no leave of the owner's log switch.
+	"kernel_module": ClassObserve,
+
 	// One fixed test message from one of the site's ordinary mail domains
 	// to the one probe mailbox (the running list, 2026-11-14). Operate: it
 	// sends mail. One domain; everything else compiled into the script.

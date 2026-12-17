@@ -34,6 +34,7 @@ var pinnedMachineWords = []string{
 	"host_report",
 	"install_report",
 	"install_security_updates",
+	"kernel_module",
 	"listening_sockets",
 	"move_to_plane",
 	"moved_site_check",
