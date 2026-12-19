@@ -61,6 +61,7 @@ var pinnedMachineWords = []string{
 	"site_quiet_host",
 	"site_state_report",
 	"suspended_page",
+	"top_processes",
 	"trust_forwarder",
 	"unban_address",
 	"unit_journal",

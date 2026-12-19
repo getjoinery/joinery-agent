@@ -61,6 +61,7 @@ func TestRunningListWordsRunTheirOwnScripts(t *testing.T) {
 		"relay_status":        {relayStatusScript, "/usr/bin/php", ClassObserve, false},
 		"mail_log_summary":    {mailLogSummaryScript, "/usr/bin/php", ClassObserve, false},
 		"kernel_module":       {kernelModuleScript, "/bin/bash", ClassObserve, true},
+		"top_processes":       {topProcessesScript, "/bin/bash", ClassObserve, true},
 	} {
 		p, _ := Lookup(name)
 		if p.Script.ScriptPath != want.script || p.Script.Interpreter != want.interpreter {

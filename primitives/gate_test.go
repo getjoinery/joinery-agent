@@ -159,6 +159,12 @@ var pinnedVocabulary = map[string]Class{
 	// it asks no leave of the owner's log switch.
 	"kernel_module": ClassObserve,
 
+	// What is using the machine's processor and memory, and what the kernel
+	// killed for memory (specs/agent_recipes_and_vocabulary.md, 2026-12-18).
+	// Observe, no parameters: a program's short name, never a command line
+	// or a process number; it asks no leave of the owner's log switch.
+	"top_processes": ClassObserve,
+
 	// One fixed test message from one of the site's ordinary mail domains
 	// to the one probe mailbox (the running list, 2026-11-14). Operate: it
 	// sends mail. One domain; everything else compiled into the script.
