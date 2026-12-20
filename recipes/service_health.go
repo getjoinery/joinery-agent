@@ -236,7 +236,9 @@ func containerHealthVerdict(result map[string]interface{}, err error) (Verdict, 
 		if c.Health == "unhealthy" {
 			return Verdict{Fail, "container " + c.Name + " is unhealthy: a main process stays down"}, c.Name
 		}
-		if c.Answers == "no" {
+		// A start still in progress: the engine calls it healthy or
+		// unhealthy when its start is over, and the next tick reads that.
+		if c.Answers == "no" && c.Health != "starting" {
 			return Verdict{Fail, "container " + c.Name + " runs and its site does not answer"}, c.Name
 		}
 	}

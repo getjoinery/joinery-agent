@@ -329,6 +329,11 @@ func cliLeave() int {
 		return cliError("the credential at %s is unusable: %v", IdentityPath(), err)
 	}
 	if identity == nil {
+		if staged := loadStagedIdentity(); staged != nil {
+			discardStagedIdentity()
+			fmt.Printf("The join asked of %s is withdrawn and its key discarded.\n", staged.PlaneURL)
+			return 0
+		}
 		fmt.Printf("This machine is not connected to a management node.\n")
 		return 0
 	}

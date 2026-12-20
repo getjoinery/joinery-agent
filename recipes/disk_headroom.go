@@ -24,16 +24,15 @@ import (
 // The rule, compiled and deliberately simple:
 //
 //   - FAIL when available bytes are under 10% of the filesystem's size, or
-//     under 5 GiB, whichever is met first.
+//     under 5 GiB, whichever is met first. On a filesystem smaller than 20 GiB
+//     the 5 GiB is a quarter of its size: a site with a 2 GiB allowance is
+//     not nearly full while it is nearly empty.
 //   - PASS otherwise.
 //   - On a host with a data root (/srv/joinery, a filesystem of its own that
 //     holds the sites' data, the database and Docker's; host_report's
 //     disk_pool), each disk has the floor that fits what it holds, and either
 //     failing fails: the root disk never shows the data root filling.
-//     The data root FAILS under 10% available, or under 5 GiB, or on a data
-//     root smaller than 20 GiB under a quarter of its size: a 2 GiB data
-//     root on a small machine is not nearly full while it is nearly empty.
-//     The root disk beside it keeps the disk's own rule, unless the data root
+//     The data root and the root disk beside it both keep the rule above, unless the data root
 //     was made for a bare-metal server (joinery_data_root.sh create --server;
 //     disk_pool.root_keeps_bytes, host_report 1.56). That root disk holds the
 //     system and the code and nothing that grows with the site, and the data
@@ -60,7 +59,7 @@ import (
 func init() {
 	Register(Recipe{
 		Name:        "disk_headroom",
-		Description: "The disk has at least 10% and at least 5 GiB available (a server's root disk beside its data root: 1 GiB; a small data root: a quarter of its size); otherwise open a case (no repair).",
+		Description: "The disk has at least 10% and at least 5 GiB available (a disk under 20 GiB: a quarter of its size; a server's root disk beside its data root: 1 GiB); otherwise open a case (no repair).",
 		// Hourly, not every tick: host_report scans a day of the system journal
 		// on each run, and a hard floor on free space does not change in ten
 		// minutes. Under the floor the case is already open and updates hourly.
@@ -75,8 +74,8 @@ func init() {
 }
 
 const (
-	// diskHeadroomFloorBytes: under this much available is a failing disk,
-	// whatever its size.
+	// diskHeadroomFloorBytes: under this much available is a failing disk; on
+	// one smaller than four times this, a quarter of its size is.
 	diskHeadroomFloorBytes = 5 * 1024 * 1024 * 1024
 	// diskHeadroomFloorPercent: under this share of the filesystem available
 	// is a failing disk, however large the disk.
@@ -110,7 +109,7 @@ func diskHeadroomVerdict(result map[string]interface{}, err error) Verdict {
 	// failing fails.
 	var pool diskFigures
 	if len(report.DiskPool) > 0 && report.DiskPool[0] == '{' && json.Unmarshal(report.DiskPool, &pool) == nil {
-		pv := dataRootVerdict(pool)
+		pv := diskFiguresVerdict("the data root", pool)
 		// A data root made for a bare-metal server says what its root disk
 		// keeps: that root disk is judged as what it then is.
 		if keeps, ok := byteCount(pool.RootKeeps); ok && keeps > 0 {
@@ -146,7 +145,11 @@ func diskFiguresVerdict(what string, d diskFigures) Verdict {
 	}
 	pct := float64(avail) * 100 / float64(total)
 	figures := fmt.Sprintf("%s available of %s (%.1f%%)", humanBytes(avail), humanBytes(total), pct)
-	if avail < diskHeadroomFloorBytes || pct < diskHeadroomFloorPercent {
+	floor := uint64(diskHeadroomFloorBytes)
+	if total/4 < floor {
+		floor = total / 4
+	}
+	if avail < floor || pct < diskHeadroomFloorPercent {
 		return Verdict{Fail, what + " is nearly full: " + figures}
 	}
 	return Verdict{Pass, figures}
@@ -163,26 +166,6 @@ func serverRootVerdict(d diskFigures) Verdict {
 	figures := fmt.Sprintf("%s available of %s (%.1f%%)", humanBytes(avail), humanBytes(total), float64(avail)*100/float64(total))
 	if avail < diskHeadroomServerRoot {
 		return Verdict{Fail, "the disk is nearly full: " + figures}
-	}
-	return Verdict{Pass, figures}
-}
-
-// dataRootVerdict: the data root's floor. The disk's own rule, with the byte
-// floor no more than a quarter of the data root's size.
-func dataRootVerdict(d diskFigures) Verdict {
-	avail, okA := byteCount(d.Avail)
-	total, okT := byteCount(d.Total)
-	if !okA || !okT || total == 0 {
-		return Verdict{Unknown, "the data root's available or total bytes are unknown"}
-	}
-	floor := uint64(diskHeadroomFloorBytes)
-	if total/4 < floor {
-		floor = total / 4
-	}
-	pct := float64(avail) * 100 / float64(total)
-	figures := fmt.Sprintf("%s available of %s (%.1f%%)", humanBytes(avail), humanBytes(total), pct)
-	if avail < floor || pct < diskHeadroomFloorPercent {
-		return Verdict{Fail, "the data root is nearly full: " + figures}
 	}
 	return Verdict{Pass, figures}
 }

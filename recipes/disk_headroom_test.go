@@ -38,6 +38,8 @@ func TestDiskHeadroomFloorVerdicts(t *testing.T) {
 		{"under 10% on a large disk", uint64(40 * gib), uint64(500 * gib), Fail},
 		{"exactly 10% and over 5 GiB", uint64(50 * gib), uint64(500 * gib), Pass},
 		{"a small disk that is only 10% free", uint64(1 * gib), uint64(10 * gib), Fail},
+		{"a site with a 2 GiB allowance, nearly empty", uint64(18 * gib / 10), uint64(2 * gib), Pass},
+		{"the same site with under a quarter left", uint64(4 * gib / 10), uint64(2 * gib), Fail},
 		{"a full disk", uint64(0), uint64(48 * gib), Fail},
 		{"available unknown", "unknown", uint64(48 * gib), Unknown},
 		{"total unknown", uint64(1 * gib), "unknown", Unknown},

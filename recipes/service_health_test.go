@@ -72,6 +72,8 @@ func TestContainerHealthVerdicts(t *testing.T) {
 		{"runs, does not answer", `{"containers":[{"name":"a","state":"running","answers":"no"}]}`, Fail, "a"},
 		{"unhealthy", `{"containers":[{"name":"a","state":"running","health":"healthy","answers":"yes"},{"name":"b","state":"running","health":"unhealthy","answers":"yes"}]}`, Fail, "b"},
 		{"no check, starting", `{"containers":[{"name":"a","state":"running","health":"none","answers":"yes"},{"name":"b","state":"running","health":"starting","answers":"yes"}]}`, Pass, ""},
+		{"still starting, does not answer yet", `{"containers":[{"name":"a","state":"running","health":"starting","answers":"no"}]}`, Pass, ""},
+		{"started, healthy and does not answer", `{"containers":[{"name":"a","state":"running","health":"healthy","answers":"no"}]}`, Fail, "a"},
 		{"held stopped is left alone", `{"containers":[{"name":"a","state":"running","answers":"yes"},{"name":"b","state":"exited","answers":"no","held":true}]}`, Pass, ""},
 		{"held does not hide another", `{"containers":[{"name":"b","state":"exited","answers":"no","held":true},{"name":"c","state":"exited","answers":"no","held":false}]}`, Fail, "c"},
 		{"being replaced is left alone", `{"containers":[{"name":"a","state":"running","answers":"yes"},{"name":"b","state":"exited","answers":"no","replacing":true}]}`, Pass, ""},

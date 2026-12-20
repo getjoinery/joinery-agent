@@ -114,6 +114,22 @@ func TestLeaveDiscardsAStagedKeypairToo(t *testing.T) {
 	}
 }
 
+// A join that was rejected or never answered leaves only a staged keypair; the
+// rejection message names `leave` as the way to drop it.
+func TestLeaveWithNoConnectionDiscardsAStagedKeypair(t *testing.T) {
+	t.Setenv("AGENT_IDENTITY_PATH", filepath.Join(t.TempDir(), "node_identity.json"))
+	staged := &stagedIdentity{PlaneURL: "http://127.0.0.1:1", PublicKey: "p", PrivateKey: "k"}
+	if err := staged.save(); err != nil {
+		t.Fatal(err)
+	}
+	if code := cliLeave(); code != 0 {
+		t.Fatalf("leave exited %d", code)
+	}
+	if _, err := os.Stat(stagedIdentityPath()); !os.IsNotExist(err) {
+		t.Fatal("the staged keypair survived the leave")
+	}
+}
+
 // A leave at the terminal runs in another process: the running agent sees
 // its credential gone and restarts into what is on disk, so it stops polling
 // a plane that forgot it and a join asked for after the leave gets finished
