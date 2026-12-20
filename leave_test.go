@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -51,6 +53,12 @@ func TestLeaveSendsOneSignedGoodbyeAndDeletesTheIdentity(t *testing.T) {
 	}
 	if gotNode != "42" {
 		t.Errorf("goodbye names node %q, want 42", gotNode)
+	}
+	// A plain leave says it is going nowhere: the field is there, and empty.
+	var said map[string]interface{}
+	_ = json.Unmarshal(gotBody, &said)
+	if to, ok := said["moved_to"]; !ok || to != "" {
+		t.Errorf("a plain leave must carry an empty moved_to, body %s", gotBody)
 	}
 
 	// The goodbye is a real signed request — the plane must be able to verify
@@ -167,5 +175,44 @@ func TestIdentityWatcherRestartsWhenTheCredentialGoes(t *testing.T) {
 	other := connectedTo(t, "https://plane.example", 8)
 	if identityStillOurs(IdentityPath(), id) || !identityStillOurs(IdentityPath(), other) {
 		t.Fatal("a credential for another node is not this process's; its own is")
+	}
+}
+
+// A management node from before moved_to refuses a body that carries it; the
+// goodbye is then said again without it, so that node still hears it.
+func TestGoodbyeIsSaidAgainWithoutTheFieldAnOlderManagementNodeRefuses(t *testing.T) {
+	var bodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		raw, _ := io.ReadAll(req.Body)
+		bodies = append(bodies, string(raw))
+		if strings.Contains(string(raw), "moved_to") {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"api_version":"1.0","error":"The request carries an undeclared field: moved_to"}`))
+			return
+		}
+		w.Write([]byte(`{"api_version":"1.0","data":{"left":true}}`))
+	}))
+	defer server.Close()
+	id := testIdentity(t, server.URL, 42)
+	if err := sendGoodbye(context.Background(), server.Client(), id, "https://other.example"); err != nil {
+		t.Fatalf("the goodbye must reach an older management node: %v", err)
+	}
+	if len(bodies) != 2 || strings.Contains(bodies[1], "moved_to") {
+		t.Fatalf("want one refused goodbye and one without the field, got %v", bodies)
+	}
+}
+
+// Any other failure is not said again without the field.
+func TestGoodbyeIsNotRepeatedWithoutTheFieldOnAnotherFailure(t *testing.T) {
+	posts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		posts++
+		w.WriteHeader(http.StatusBadGateway)
+		w.Write([]byte(`{"api_version":"1.0","error":"not now"}`))
+	}))
+	defer server.Close()
+	id := testIdentity(t, server.URL, 42)
+	if err := sendGoodbye(context.Background(), server.Client(), id, ""); err == nil || posts != 1 {
+		t.Fatalf("want one post and its error, got %d posts, err %v", posts, err)
 	}
 }

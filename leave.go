@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -75,14 +76,34 @@ func (w *LeaveWatcher) Run(ctx context.Context) {
 	}
 }
 
+// sendGoodbye is the signed goodbye. It says where this machine is going:
+// movedTo is the management node a finished move joined, and "" for a plain
+// leave. The management node counts a goodbye as one it asked for only when
+// the address named is the one it asked the machine to move to, so a leave
+// that merely follows an unanswered move is not taken for that move. A
+// management node from before the field refuses a body carrying it (HTTP
+// 400), and only then is the goodbye said once more without it. Any other
+// failure is returned: said again without the field, a new agent's plain
+// leave would read as one from an agent too old to say.
+func sendGoodbye(ctx context.Context, client *http.Client, id *NodeIdentity, movedTo string) error {
+	body, _ := json.Marshal(map[string]interface{}{"node_id": id.NodeID, "moved_to": movedTo})
+	_, err := signedPlanePost(ctx, client, id, pathLeave, body)
+	var refused *planeStatusError
+	if err == nil || !errors.As(err, &refused) || refused.Status != http.StatusBadRequest {
+		return err
+	}
+	body, _ = json.Marshal(map[string]interface{}{"node_id": id.NodeID})
+	_, err = signedPlanePost(ctx, client, id, pathLeave, body)
+	return err
+}
+
 // performLeave is the disconnect itself: one best-effort signed goodbye, then
 // the identity (and any staged keypair) is deleted. Separate from the watcher
 // so the boundary is testable without a database. The only failure it can
 // return is the one that matters — an identity still on disk, which would mean
 // restarting into a connection the admin just ended.
 func performLeave(ctx context.Context, client *http.Client, id *NodeIdentity) error {
-	body, _ := json.Marshal(map[string]interface{}{"node_id": id.NodeID})
-	if _, err := signedPlanePost(ctx, client, id, pathLeave, body); err != nil {
+	if err := sendGoodbye(ctx, client, id, ""); err != nil {
 		log.Printf("leave: could not tell %s this node is leaving (leaving anyway — disconnect it on that side too): %v",
 			id.PlaneURL, err)
 	} else {

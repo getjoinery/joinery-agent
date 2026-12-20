@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -116,11 +117,18 @@ func TestMoveWatcherSwapsTheCredentialOnApproval(t *testing.T) {
 	defer newPlane.Close()
 
 	goodbyes := 0
+	saidMovedTo := ""
 	oldPlane := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		if r.URL.Path == pathLeave {
 			goodbyes++
+			var said struct {
+				MovedTo string `json:"moved_to"`
+			}
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &said)
+			saidMovedTo = said.MovedTo
 		}
 		planeReply(w, map[string]interface{}{"ok": true})
 	}))
@@ -159,6 +167,9 @@ func TestMoveWatcherSwapsTheCredentialOnApproval(t *testing.T) {
 	}
 	if goodbyes != 1 {
 		t.Fatalf("the old management node must be told goodbye once, got %d", goodbyes)
+	}
+	if saidMovedTo != newPlane.URL {
+		t.Fatalf("the goodbye must name the management node moved to (%s), said %q", newPlane.URL, saidMovedTo)
 	}
 	if exited != 1 {
 		t.Fatalf("the process must end once so it restarts onto the new credential, got %d", exited)

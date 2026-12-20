@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -221,8 +220,7 @@ func (w *MoveWatcher) finish(ctx context.Context, staged *stagedIdentity, status
 	}
 	discardStagedIdentity()
 
-	body, _ := json.Marshal(map[string]interface{}{"node_id": w.identity.NodeID})
-	if _, err := signedPlanePost(ctx, newPlaneClient(w.identity.TLSInsecure), w.identity, pathLeave, body); err != nil {
+	if err := sendGoodbye(ctx, newPlaneClient(w.identity.TLSInsecure), w.identity, staged.PlaneURL); err != nil {
 		log.Printf("move: could not tell %s this machine has moved (moved anyway; remove it on that side): %v", w.identity.PlaneURL, err)
 	} else {
 		log.Printf("move: %s was told, and forgets this machine's key", w.identity.PlaneURL)
