@@ -393,6 +393,18 @@ func collectDatabase(ctx context.Context, env *ExecEnv, result map[string]interf
 		}
 	}
 
+	// Whether this host keeps an open vault's key off the disk, as the website
+	// recorded it when a vault was last unlocked: the checks read the web
+	// workers' own settings, which the agent cannot. Same key as the stats
+	// endpoint.
+	var vaultHost string
+	if err := db.QueryRowContext(ctx,
+		"SELECT stg_value FROM stg_settings WHERE stg_name = 'vault_host_report'").Scan(&vaultHost); err == nil {
+		if report, ok := parseVaultHostReport(vaultHost); ok {
+			result["vault_host"] = report
+		}
+	}
+
 	// How far the platform's own one-time steps have run, from a compiled
 	// list of settings the platform writes (never operator input). A setting
 	// never written is left out, so it reads as absent, like an older agent.
@@ -578,6 +590,34 @@ func parsePluginFleetReport(raw string) (map[string]interface{}, bool) {
 		return nil, false
 	}
 	return report, true
+}
+
+// vaultHostReportMax bounds the recorded vault host checks: five check names
+// and a few counts.
+const vaultHostReportMax = 4 * 1024
+
+// vaultHostReport is what the website records: counts and check names. Only
+// these fields are carried, so nothing else in the setting leaves the node.
+type vaultHostReport struct {
+	Checked       int      `json:"checked"`
+	Unmet         *int     `json:"unmet"`
+	UnmetChecks   []string `json:"unmet_checks"`
+	Unknown       int      `json:"unknown"`
+	UnknownChecks []string `json:"unknown_checks"`
+	Recorded      string   `json:"recorded"`
+}
+
+// parseVaultHostReport reads the recorded vault host checks. Anything that is
+// not such a record reports nothing, which the plane reads as "not measured".
+func parseVaultHostReport(raw string) (*vaultHostReport, bool) {
+	if raw == "" || len(raw) > vaultHostReportMax {
+		return nil, false
+	}
+	var report vaultHostReport
+	if err := json.Unmarshal([]byte(raw), &report); err != nil || report.Unmet == nil {
+		return nil, false
+	}
+	return &report, true
 }
 
 // ServerManagerActive answers whether the Server Manager plugin is active on
