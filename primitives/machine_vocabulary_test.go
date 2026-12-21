@@ -41,6 +41,8 @@ var pinnedMachineWords = []string{
 	"net_health",
 	"never_do_check",
 	"outbound_limits",
+	"php_sandbox",
+	"php_sandbox_status",
 	"provision_certificate",
 	"quiet_check",
 	"reboot_machine",
