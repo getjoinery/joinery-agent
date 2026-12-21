@@ -64,7 +64,8 @@ func TestRunInstallerArgv(t *testing.T) {
 		{site, "render_vhost.sh", []string{"--only=render_vhost.sh"}, false},
 		{site, "plugin:mailbox", []string{"--only-plugin=mailbox"}, false},
 		{machine, "host_housekeeping.sh", []string{"--machine", "--only=host_housekeeping.sh"}, false},
-		{machine, "render_vhost.sh", nil, true},
+		{machine, "render_vhost.sh", []string{"--machine", "--only=render_vhost.sh"}, false},
+		{machine, "install_agent.sh", nil, true},
 		{machine, "plugin:mailbox", nil, true},
 	}
 	for _, c := range cases {
