@@ -123,3 +123,77 @@ func TestTheCopyFindsTheLiveTree(t *testing.T) {
 		t.Fatalf("the copy's includes/ should lead to the live tree; got %q %v", got, err)
 	}
 }
+
+// A publish signs the file on disk while the kept copy runs. The bytes it
+// signed are kept as it ends, so another edit straight after the release still
+// has a signed publisher to run (0.8.781 did not: the publish after it was
+// refused until the file was put back).
+func TestTheBytesAPublishSignsAreKeptAsItEnds(t *testing.T) {
+	s, p := signedCopySite(t, true)
+	next := t.TempDir()
+	manifests := []string{"RELEASE_MANIFEST", "RELEASE_MANIFEST.sig"}
+	first, second := "echo first-bytes; cp "+next+"/* "+s.root+"/ 2>/dev/null; true\n", "echo second-bytes\n"
+	s.write(signedScript, first)
+	s.sign()
+	if _, err := runIt(t, s, p); err != nil {
+		t.Fatal(err)
+	}
+	// The second version is on disk; running the first puts the manifest that
+	// lists the second in place, as a publish does.
+	s.write(signedScript, second)
+	s.sign()
+	for _, name := range manifests {
+		body, err := os.ReadFile(filepath.Join(s.root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(next, name), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.write(signedScript, first)
+	s.sign()
+	s.write(signedScript, second)
+	if res, err := runIt(t, s, p); err != nil || res["ran_signed_copy"] != true {
+		t.Fatalf("the kept first version should have run and signed the second; got %v %v", res, err)
+	}
+	s.write(signedScript, "echo third-bytes\n")
+	res, err := runIt(t, s, p)
+	if err != nil {
+		t.Fatalf("an edit after the release should be stood in for by the version it signed: %v", err)
+	}
+	if out, _ := res["output"].(string); !strings.Contains(out, "second-bytes") {
+		t.Fatalf("the second version should have run; output %q", out)
+	}
+}
+
+func TestTheSettleTickKeepsTheSignedPublisher(t *testing.T) {
+	const publisher = "public_html/plugins/server_manager/includes/publish_upgrade.php"
+	p, ok := Lookup("publish_upgrade")
+	if !ok || p.Script == nil || !p.Script.KeepSignedCopy || p.Script.ScriptPath != publisher {
+		t.Fatal("publish_upgrade is the word whose script is kept")
+	}
+	for _, source := range []bool{true, false} {
+		s := newRelSite(t)
+		t.Cleanup(SetSignedCopyDirForTests(filepath.Join(t.TempDir(), "signed-copies")))
+		s.write(publisher, "signed\n")
+		signTree(t, filepath.Join(s.root, "public_html/plugins/server_manager"), s.priv,
+			"# manifest\n"+relSHA([]byte("signed\n"))+"  "+publisher+"\n")
+		if source {
+			if err := os.MkdirAll(filepath.Join(s.root, ".git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		KeepSignedCopies(s.env)
+		kept, err := os.ReadFile(filepath.Join(signedCopyDir, filepath.FromSlash(publisher)))
+		if source != (err == nil && string(kept) == "signed\n") {
+			t.Fatalf("source checkout %v: kept %q %v", source, kept, err)
+		}
+		s.write(publisher, "edited\n")
+		KeepSignedCopies(s.env)
+		again, _ := os.ReadFile(filepath.Join(signedCopyDir, filepath.FromSlash(publisher)))
+		if string(again) != string(kept) {
+			t.Fatalf("an edit nobody signed must not replace the copy; got %q", again)
+		}
+	}
+}

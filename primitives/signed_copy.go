@@ -1,8 +1,10 @@
 package primitives
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 )
@@ -24,6 +26,13 @@ import (
 // signed manifest lists, every time. The signed publisher then builds and signs
 // a release that carries the edited one, which verifies on the next publish.
 // The price: an edit to the publisher takes effect one release later.
+//
+// The copy is kept whenever the file on disk verifies: before a run, as the
+// run ends (a publish has just signed the edited file it built from), and on
+// the agent's settle tick. Kept only before a run, a publisher edited in a
+// release and again after it left the copy one release behind: the file on
+// disk was the third version, the copy the first, the manifest listed the
+// second, and no publish could run.
 //
 // Nothing here widens what runs as root: the copy is the exact file the
 // manifest signed, and the agent would have run those bytes from the tree an
@@ -55,6 +64,9 @@ func keepSignedCopy(scriptPath, rel string) error {
 		return fmt.Errorf("%s is larger than a script copy may be", rel)
 	}
 	dest := filepath.Join(signedCopyDir, filepath.FromSlash(rel))
+	if kept, err := os.ReadFile(dest); err == nil && bytes.Equal(kept, body) {
+		return nil
+	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return err
 	}
@@ -62,6 +74,36 @@ func keepSignedCopy(scriptPath, rel string) error {
 		return err
 	}
 	return writePlain(dest, body)
+}
+
+// keepIfSigned keeps the script's bytes when they verify now, and leaves the
+// copy there is alone when they do not.
+func keepIfSigned(verifier ManifestVerifier, root, rel string) {
+	scriptPath := filepath.Join(root, filepath.FromSlash(rel))
+	if verifier.Verify(scriptPath) != nil {
+		return
+	}
+	if err := keepSignedCopy(scriptPath, rel); err != nil {
+		log.Printf("signed copies: could not keep a copy of the signed %s: %v", rel, err)
+	}
+}
+
+// KeepSignedCopies brings the kept copy of every script that has one up to the
+// file on disk, where that file verifies. For the agent's settle tick, on a
+// source checkout only: nowhere else is a copy ever run.
+func KeepSignedCopies(env *ExecEnv) {
+	if env == nil || env.SiteRoot == "" || !IsSourceCheckout(env.SiteRoot) {
+		return
+	}
+	root, verifier := env.ScriptTree()
+	if root == "" || verifier == nil {
+		return
+	}
+	for _, p := range registry {
+		if p.Script != nil && p.Script.KeepSignedCopy && p.Script.Release == nil {
+			keepIfSigned(verifier, root, p.Script.ScriptPath)
+		}
+	}
 }
 
 // signedCopyFor returns the path of the kept copy of rel, ready to run against

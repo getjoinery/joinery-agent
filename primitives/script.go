@@ -358,6 +358,10 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	runErr := cmd.Run()
+	if p.Script.KeepSignedCopy && p.Script.Release == nil {
+		// The run may have signed the file on disk (signed_copy.go).
+		keepIfSigned(verifier, root, p.Script.ScriptPath)
+	}
 
 	text, cut := capOutputAt(out.Bytes(), p.Script.outputCap())
 	dropped := cut != nil

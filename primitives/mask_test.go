@@ -41,10 +41,10 @@ func TestMaskOutputMasksEverythingByDefault(t *testing.T) {
 func TestMaskedTranscriptsKeepThePlanesMarkers(t *testing.T) {
 	for word, lines := range map[string][]string{
 		"backup_run": {"BACKUP_RESULT=ok", "BACKUP_TIME=2026-12-14 10:00:00", "BACKUP_LEVEL=1", "BACKUP_BYTES=123456789012",
-			"BACKUP_KEEP_DAYS=30", "BACKUP_WARNING=the envelope was written late", "[2026-12-14 10:00:00] manager completed: backed up"},
+			"BACKUP_KEEP_DAYS=30", "BACKUP_WARNING=the envelope was written late", "BACKUP_BUSY=1", "[2026-12-14 10:00:00] manager completed: backed up"},
 		"verify_backup":           {"VERIFY_RESULT=ok", "VERIFY_LEVEL=3", "VERIFY_RUN=20261214_100000", "VERIFY_ROWS=usr_users:12,evt_events:3", "VERIFY_BYTES=1234567", "VERIFY_REASON=the dump did not load"},
 		"stage_chain":             {"STAGE_CHAIN=chain-20261214_100000", "STAGE_SEQ=3"},
-		"restore_objects":         {"RESTORE_OBJECTS_RESULT=ok", "RESTORE_OBJECTS_EPOCHS=epoch-20261214_100000:3"},
+		"restore_objects":         {"RESTORE_OBJECTS_RESULT=ok", "RESTORE_OBJECTS_EPOCHS=epoch-20261214_100000:3", "RESTORE_OBJECTS_FAILED=3", "RESTORE_OBJECTS_UNTRIED=25"},
 		"run_plugin_installers":   {"core installers: host_housekeeping.sh: ok", "plugin installers: mailbox: ok", "core installers: WARNING - install_agent.sh exited 3", "plugin installers: office_editor - refused", "no active plugins - nothing to run"},
 		"run_installer":           {"installer refused: this machine has no site", "host installers: another run holds the lock since 10:00"},
 		"host_converge":           {"core installers: host_housekeeping.sh: ok", "host installers: the data root is not ready - nothing run"},

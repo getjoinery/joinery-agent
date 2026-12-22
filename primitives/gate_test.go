@@ -165,12 +165,10 @@ var pinnedVocabulary = map[string]Class{
 	// or a process number; it asks no leave of the owner's log switch.
 	"top_processes": ClassObserve,
 
-	// The PHP service's fence (specs/php_service_sandbox.md WP6). The look
-	// is observe and takes nothing: states, reasons, names of site folders
-	// and counts, never a log line. The switch is operate: off takes the
-	// fence off the machine, on tries it again; one enum of two.
+	// The PHP service's fence (specs/php_service_sandbox.md WP6). A look
+	// that takes nothing: states, reasons, names of site folders and
+	// counts, never a log line.
 	"php_sandbox_status": ClassObserve,
-	"php_sandbox":        ClassOperate,
 
 	// One fixed test message from one of the site's ordinary mail domains
 	// to the one probe mailbox (the running list, 2026-11-14). Operate: it
