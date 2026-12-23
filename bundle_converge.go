@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"sync"
 	"time"
 
 	"joinery-agent/primitives"
@@ -35,7 +34,7 @@ import (
 // command that installs a bundle from a file (joinery-agent bundle install)
 // fails on it, because on a host that never joins a management node nothing
 // else would install the host timer.
-func convergeAfterBundle(cfg *Config, db *DB, jobLock *sync.Mutex) error {
+func convergeAfterBundle(cfg *Config, db *DB, jobLock jobLocker) error {
 	if cfg == nil || !cfg.Siteless {
 		return nil
 	}

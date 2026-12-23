@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"joinery-agent/primitives"
@@ -110,7 +109,7 @@ func discardStagedIdentity() {
 type JoinWatcher struct {
 	cfg          *Config
 	db           *DB
-	jobLock      *sync.Mutex
+	jobLock      jobLocker
 	agentVersion string
 }
 

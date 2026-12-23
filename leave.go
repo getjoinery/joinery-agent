@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -35,7 +34,7 @@ const (
 type LeaveWatcher struct {
 	db       *DB
 	identity *NodeIdentity
-	jobLock  *sync.Mutex
+	jobLock  jobLocker
 }
 
 // Run loops until a leave request arrives or the context ends.
@@ -140,7 +139,7 @@ const identityCheckInterval = 5 * time.Second
 // restart it starts from what is on disk: disconnected, or the new credential.
 type IdentityWatcher struct {
 	identity *NodeIdentity
-	jobLock  *sync.Mutex
+	jobLock  jobLocker
 	path     string
 	interval time.Duration
 	exit     func()

@@ -4,7 +4,6 @@ import (
 	"context"
 	"log"
 	"os"
-	"sync"
 	"time"
 )
 
@@ -38,7 +37,7 @@ const rejectedPollInterval = 5 * time.Minute
 type StagedJoinWatcher struct {
 	cfg          *Config
 	db           *DB
-	jobLock      *sync.Mutex
+	jobLock      jobLocker
 	agentVersion string
 
 	// interval overrides stagedPollInterval (tests); zero means the default.

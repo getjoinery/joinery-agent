@@ -28,6 +28,13 @@ import (
 // mid-job by the same job lock this marker tracks, and a watchdog that rolls
 // back a version that never reaches a healthy start.
 //
+// WHAT IT IS NOT. The marker says what the agent is doing; it does not keep
+// anybody out. It is written once a job is in hand, so a job still on its way
+// here has none. What excludes an installer run from outside is the job lock's
+// file (joblock.go), held from before the job is asked for. An installer this
+// agent's own job runs finds the marker first and defers without waiting for a
+// lock its own caller holds.
+//
 // WHY A FILE AND NOT AN ENVIRONMENT VARIABLE. The signal has to survive
 // upgrade.php's shell-outs, and upgrade.php runs the host installers through
 // `sudo -n` on any node whose deploy user is not root. sudo strips the

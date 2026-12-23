@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -77,7 +76,7 @@ var (
 
 // watchSiteConfig waits for a waiting site's config to be readable, then
 // restarts the agent to read it, once no job is running.
-func watchSiteConfig(path string, jobLock *sync.Mutex) {
+func watchSiteConfig(path string, jobLock jobLocker) {
 	for {
 		time.Sleep(siteConfigWatchInterval)
 		if _, err := parseGlobalvars(path); err == nil {

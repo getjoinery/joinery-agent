@@ -24,7 +24,7 @@ import (
 // must stay ABOVE 1.1.0 forever - install_agent.sh's downgrade guard sorts
 // with sort -V and refuses to replace a "newer" binary, so anything below
 // 1.1.0 strands those agents permanently.
-var version = "1.156.0"
+var version = "1.156.1"
 
 // How often the idle loop looks at the shipped agent_dist manifest. Update
 // checks never run while a job is executing.
@@ -166,7 +166,7 @@ func connectionState(identity *NodeIdentity) map[string]interface{} {
 	return state
 }
 
-func startConnectedWatchers(ctx context.Context, cfg *Config, db *DB, jobLock *sync.Mutex, agentVersion string, identity *NodeIdentity) {
+func startConnectedWatchers(ctx context.Context, cfg *Config, db *DB, jobLock jobLocker, agentVersion string, identity *NodeIdentity) {
 	if !cfg.Siteless && db != nil {
 		go keepConnectionReported(ctx, db, identity)
 		leaver := &LeaveWatcher{db: db, identity: identity, jobLock: jobLock}
@@ -177,7 +177,7 @@ func startConnectedWatchers(ctx context.Context, cfg *Config, db *DB, jobLock *s
 	go (&IdentityWatcher{identity: identity, jobLock: jobLock}).Run(ctx)
 }
 
-func startRemoteSource(cfg *Config, db *DB, jobLock *sync.Mutex, agentVersion string) *RemoteSource {
+func startRemoteSource(cfg *Config, db *DB, jobLock jobLocker, agentVersion string) *RemoteSource {
 	remoteStart.mu.Lock()
 	defer remoteStart.mu.Unlock()
 	if remoteStart.source != nil {
@@ -223,7 +223,7 @@ func startRemoteSource(cfg *Config, db *DB, jobLock *sync.Mutex, agentVersion st
 // The outward ledger copy goes under the site's cache directory, where the
 // site's admin can render it; a machine with no site has nowhere to render
 // one and writes none.
-func startRecipes(cfg *Config, db *DB, jobLock *sync.Mutex) {
+func startRecipes(cfg *Config, db *DB, jobLock jobLocker) {
 	policy, err := primitives.LoadPolicy(cfg.PolicyPath)
 	if err != nil {
 		log.Printf("ERROR: acceptance policy unusable, so no recipe runs: %v", err)
@@ -445,10 +445,18 @@ var remoteStart struct {
 // remote work — the local poll loop used to get it for free by checking in the
 // same goroutine that ran the job, which never covered jobs the remote source
 // was running in its own.
-func attemptUpdate(jobLock *sync.Mutex, check func() bool) bool {
+func attemptUpdate(jobLock jobLocker, check func() bool) bool {
 	if !jobLock.TryLock() {
 		return false
 	}
+	defer jobLock.Unlock()
+	return check()
+}
+
+// whenJobLockIsFree is attemptUpdate for a check that must not be skipped: it
+// waits for the lock.
+func whenJobLockIsFree(jobLock jobLocker, check func() bool) bool {
+	jobLock.Lock()
 	defer jobLock.Unlock()
 	return check()
 }
@@ -572,14 +580,16 @@ func main() {
 	// signed channel and names a primitive — so there is one source here rather
 	// than two. The lock stays because the self-update, bundle and manifest
 	// checks take it to keep a binary or a script from being swapped out from
-	// under a job the remote source is running.
-	var jobLock sync.Mutex
+	// under a job the remote source is running, and install_agent.sh, which
+	// replaces and restarts this agent from outside, takes its other half
+	// (joblock.go).
+	jobLock := newMachineJobLock(jobLockPath)
 
 	// Node posture. An agent with an identity polls its management node; one
 	// without watches for the local admin page to name one (the node-initiated
 	// join, Phase 1.5) — either way the local loop below is unchanged.
 	var pairedIdentity *NodeIdentity
-	if remote := startRemoteSource(cfg, db, &jobLock, version); remote != nil {
+	if remote := startRemoteSource(cfg, db, jobLock, version); remote != nil {
 		log.Printf("node posture active — remote job source polling %s", remote.identity.PlaneURL)
 		pairedIdentity = remote.identity
 		// Both watchers below are settings-table readers, and a siteless
@@ -588,11 +598,11 @@ func main() {
 		// of leaving a request for a watcher to notice. Running them anyway
 		// would be a query that fails every few seconds for the life of the
 		// process, which is how a machine ends up with a log nobody reads.
-		startConnectedWatchers(context.Background(), cfg, db, &jobLock, version, remote.identity)
+		startConnectedWatchers(context.Background(), cfg, db, jobLock, version, remote.identity)
 	} else {
 		if !cfg.Siteless {
 			clearStaleLeaveRequest(db)
-			watcher := &JoinWatcher{cfg: cfg, db: db, jobLock: &jobLock, agentVersion: version}
+			watcher := &JoinWatcher{cfg: cfg, db: db, jobLock: jobLock, agentVersion: version}
 			go watcher.Run(context.Background())
 		} else {
 			log.Printf("machine posture — not enrolled; run `joinery-agent join --management-node=URL` to ask a management node to adopt this machine")
@@ -604,7 +614,7 @@ func main() {
 		// restart the agent afterwards to make the credential count. This
 		// watcher reads one file and asks the plane; it never touches the
 		// settings table, so it is the same cost on both postures.
-		stagedWatcher := &StagedJoinWatcher{cfg: cfg, db: db, jobLock: &jobLock, agentVersion: version}
+		stagedWatcher := &StagedJoinWatcher{cfg: cfg, db: db, jobLock: jobLock, agentVersion: version}
 		go stagedWatcher.Run(context.Background())
 	}
 
@@ -658,7 +668,7 @@ func main() {
 	// been given its scripts should be able to use them without waiting for a
 	// restart it has no other reason to make.
 	if cfg.SiteWaiting {
-		go watchSiteConfig(joineryConfigPath(), &jobLock)
+		go watchSiteConfig(joineryConfigPath(), jobLock)
 	}
 
 	bundle := NewBundleSync(cfg)
@@ -671,14 +681,14 @@ func main() {
 		defer ticker.Stop()
 		for range ticker.C {
 			agentLiveness.beat("self-update")
-			if attemptUpdate(&jobLock, bundle.CheckAndApply) && cfg.Siteless {
+			if attemptUpdate(jobLock, bundle.CheckAndApply) && cfg.Siteless {
 				// A new signed tree arrived on a machine with no site:
 				// converge to it now, the machine's twin of the site's path
 				// trigger, and how the host timer first gets installed on a
 				// host nobody pressed a button for (item 6b).
-				_ = convergeAfterBundle(cfg, db, &jobLock) // its log says why when it did not converge
+				_ = convergeAfterBundle(cfg, db, jobLock) // its log says why when it did not converge
 			}
-			if attemptUpdate(&jobLock, updater.CheckAndApply) {
+			if attemptUpdate(jobLock, updater.CheckAndApply) {
 				os.Exit(0)
 			}
 			// A machine with no site has no installer that converges this
@@ -698,7 +708,7 @@ func main() {
 	// the self-updater — an attempt TryLocks it, never waits — and the job
 	// marker with a job, so an installer a recipe runs defers the agent's
 	// restart the same way. See recipes/doc.go for what it can and cannot do.
-	startRecipes(cfg, db, &jobLock)
+	startRecipes(cfg, db, jobLock)
 
 	// Manifest recovery, on its own slower clock and under the same job lock.
 	//
@@ -725,13 +735,16 @@ func main() {
 				primitives.KeepSignedCopies(settleEnv)
 				return false
 			}
-			attemptUpdate(&jobLock, settle)
-			attemptUpdate(&jobLock, healer.CheckAndHeal)
+			//
+			// Waited for, where every later tick only tries: the installer that
+			// has just started this agent holds the lock until it is done.
+			whenJobLockIsFree(jobLock, settle)
+			whenJobLockIsFree(jobLock, healer.CheckAndHeal)
 			ticker := time.NewTicker(healCheckInterval)
 			defer ticker.Stop()
 			for range ticker.C {
-				attemptUpdate(&jobLock, settle)
-				attemptUpdate(&jobLock, healer.CheckAndHeal)
+				attemptUpdate(jobLock, settle)
+				attemptUpdate(jobLock, healer.CheckAndHeal)
 			}
 		}()
 	}

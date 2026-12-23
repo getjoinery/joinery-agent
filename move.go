@@ -6,7 +6,6 @@ import (
 	"log"
 	"os"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -124,7 +123,7 @@ var (
 // nothing until a staged move exists.
 type MoveWatcher struct {
 	cfg          *Config
-	jobLock      *sync.Mutex
+	jobLock      jobLocker
 	agentVersion string
 	// identity is the connection in use now: the one told goodbye.
 	identity *NodeIdentity

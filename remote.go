@@ -125,7 +125,7 @@ type RemoteSource struct {
 	// may serve both postures (a control plane paired to itself is exactly how
 	// this channel is tested), and two jobs running at once on one machine is
 	// not something either source's concurrency guard was built to expect.
-	jobLock *sync.Mutex
+	jobLock jobLocker
 
 	// warned suppresses repeat logging of a steady-state complaint.
 	warned map[string]bool
@@ -167,7 +167,7 @@ type RemoteSource struct {
 
 // NewRemoteSource builds the source. Returns nil when this agent has no node
 // identity, which is the normal state of a control-plane-only agent.
-func NewRemoteSource(id *NodeIdentity, policy *primitives.Policy, env *primitives.ExecEnv, jobLock *sync.Mutex, agentVersion string) *RemoteSource {
+func NewRemoteSource(id *NodeIdentity, policy *primitives.Policy, env *primitives.ExecEnv, jobLock jobLocker, agentVersion string) *RemoteSource {
 	if id == nil {
 		return nil
 	}
