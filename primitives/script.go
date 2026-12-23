@@ -72,9 +72,18 @@ type ScriptSpec struct {
 
 	// KeepSignedCopy: keep the script's bytes each time they verify, and on a
 	// source checkout run that kept, re-verified copy when the file on disk has
-	// been edited since it was signed (signed_copy.go). Only a script that signs
-	// its own next release needs this: the publisher.
+	// been edited since it was signed (signed_copy.go). Two words set it: the
+	// publisher, which signs its own next release, and host_report, which has to
+	// go on answering between a commit and the publish that signs it.
 	KeepSignedCopy bool
+
+	// SignedCopyWith names the files the script reads or sources from its own
+	// tree, tree-relative. Each is verified with the script before every run, on
+	// every machine, and one that fails is the script failing (verifyScript).
+	// Where a copy is kept, each is kept and re-verified with it, and the copies
+	// are laid out as a tree named after the site's folder, because a script
+	// like this finds its site by where it sits (signed_copy.go).
+	SignedCopyWith []string
 
 	// Args is the fixed argument template. An element of the form "{param}"
 	// is replaced by that validated parameter's value; every other element is
@@ -216,18 +225,20 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 
 	scriptPath := filepath.Join(root, filepath.FromSlash(p.Script.ScriptPath))
 	ranSignedCopy := ""
-	verifyErr := verifier.Verify(scriptPath)
+	verifyErr := verifyScript(verifier, root, p.Script)
 	if p.Script.KeepSignedCopy && p.Script.Release == nil {
 		if verifyErr == nil {
-			if err := keepSignedCopy(scriptPath, p.Script.ScriptPath); err != nil {
-				log.Printf("primitive %s: could not keep a copy of the signed %s: %v", p.Name, p.Script.ScriptPath, err)
-			}
+			keepIfSigned(verifier, root, p.Script)
 		} else if IsSourceCheckout(root) {
 			var missing *NotInManifestError
 			if !errors.As(verifyErr, &missing) {
-				copyPath, err := signedCopyFor(verifier, root, p.Script.ScriptPath)
+				copyPath, err := signedCopyFor(verifier, root, p.Script)
 				if err != nil {
-					return nil, refusedf("primitive %q refused: %v; and the signed copy cannot stand in: %v", p.Name, verifyErr, err)
+					// A space after the file's name, never a mark: the plane reads
+					// the name out of this refusal up to the next space, and one it
+					// cannot read turns the publishing site's own commit into an
+					// alarm (NodeMonitorHealth::refused_path).
+					return nil, refusedf("primitive %q refused: %v (and the signed copy cannot stand in: %v)", p.Name, verifyErr, err)
 				}
 				ranSignedCopy = verifyErr.Error()
 				scriptPath, verifyErr = copyPath, nil
@@ -243,7 +254,7 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 		// A file the bundle DOES list and that does not match stays the
 		// mismatch it is.
 		var missing *NotInManifestError
-		if env.SiteRoot == "" && errors.As(err, &missing) {
+		if env.SiteRoot == "" && errors.As(err, &missing) && missing.Rel == p.Script.ScriptPath {
 			return nil, refusedf("primitive %q cannot run here: this machine has no site, and its support bundle does not carry %s", p.Name, missing.Rel)
 		}
 		return nil, refusedf("primitive %q refused: %v", p.Name, err)
@@ -359,8 +370,10 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 	cmd.Stderr = &out
 	runErr := cmd.Run()
 	if p.Script.KeepSignedCopy && p.Script.Release == nil {
-		// The run may have signed the file on disk (signed_copy.go).
-		keepIfSigned(verifier, root, p.Script.ScriptPath)
+		// The run may have signed the files on disk: its own, and every other
+		// script's that has a copy (signed_copy.go).
+		keepIfSigned(verifier, root, p.Script)
+		KeepSignedCopies(env)
 	}
 
 	text, cut := capOutputAt(out.Bytes(), p.Script.outputCap())
@@ -370,7 +383,11 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 	// posts, not in the agent log, not in an error. The cap is applied first so
 	// the masker's cost is bounded by the same figure everything else here is.
 	text = maskOutput(text, p.Script.Keep, cut)
-	if ranSignedCopy != "" {
+	if ranSignedCopy != "" && p.Script.Keep != nil && p.Script.Keep.Answer != nil {
+		// The output is one JSON object, and a line in front of it would leave
+		// the plane and the recipes with nothing they can read.
+		log.Printf("primitive %s: ran the signed copy of %s (%s)", p.Name, p.Script.ScriptPath, ranSignedCopy)
+	} else if ranSignedCopy != "" {
 		text = "Ran the signed copy of " + p.Script.ScriptPath + ", because the file on disk has been edited since it was signed (" +
 			ranSignedCopy + "). The release this builds carries the edited file, which runs from the next publish on.\n\n" + text
 	}
@@ -388,6 +405,34 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 		return result, fmt.Errorf("%s exited with an error: %w", p.Script.ScriptPath, runErr)
 	}
 	return result, nil
+}
+
+// verifyScript checks a script, and every file it names in SignedCopyWith,
+// against the signed manifest, and returns the first failure, which names its
+// file. A script that verifies and then sources a file nobody checked runs that
+// file as root all the same.
+//
+// A file the manifest does not list and the tree does not hold is no failure:
+// a release from before that file existed, whose script does without it. One
+// the tree holds and the manifest does not list is refused like the script.
+func verifyScript(verifier ManifestVerifier, root string, spec *ScriptSpec) error {
+	if err := verifier.Verify(filepath.Join(root, filepath.FromSlash(spec.ScriptPath))); err != nil {
+		return err
+	}
+	for _, rel := range spec.SignedCopyWith {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		err := verifier.Verify(path)
+		var unlisted *NotInManifestError
+		if errors.As(err, &unlisted) {
+			if _, statErr := os.Lstat(path); os.IsNotExist(statErr) {
+				continue
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // resolveArgv produces the argument list for one run, from whichever of the two

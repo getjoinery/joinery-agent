@@ -84,6 +84,14 @@ func init() {
 			// siteless machine it resolves against the support bundle, which
 			// lists it for the same reason.
 			ScriptPath: hostReportScript,
+
+			// On the publishing box a commit to the script is on disk before
+			// the publish that signs it, and the report has to go on: a
+			// reboot asked for meanwhile is recognised by it. So the last
+			// signed copy runs, with signed copies of what it reads beside
+			// itself (signed_copy.go).
+			KeepSignedCopy: true,
+			SignedCopyWith: hostReportReads,
 			Keep: &KeepSpec{Answer: &AnswerSpec{
 				Keys: []string{"generated_at", "os", "disk"},
 				// Host configuration the plane compares or stores: root's
@@ -136,3 +144,17 @@ func init() {
 // test asserts the same string the registration uses rather than a copy that
 // can drift.
 const hostReportScript = "maintenance_scripts/sysadmin_tools/host_report.sh"
+
+// hostReportReads is what the script takes from its own tree. It sources the
+// first two; from the other two it reads a line or two (a site's capabilities,
+// the data root script's version and the services it names). Each is verified
+// with the script before a run. A file the script starts to read belongs here
+// too: one that is not is run unchecked from the tree, and the kept copy runs
+// without it. It also belongs in the support bundle (SupportBundlePublisher on
+// the platform), which a machine with no site runs from.
+var hostReportReads = []string{
+	"maintenance_scripts/install_tools/_site_engine.sh",
+	"maintenance_scripts/install_tools/_kernel_settings.sh",
+	"maintenance_scripts/install_tools/_site_run_spec.sh",
+	"maintenance_scripts/install_tools/joinery_data_root.sh",
+}

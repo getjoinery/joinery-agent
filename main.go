@@ -24,7 +24,7 @@ import (
 // must stay ABOVE 1.1.0 forever - install_agent.sh's downgrade guard sorts
 // with sort -V and refuses to replace a "newer" binary, so anything below
 // 1.1.0 strands those agents permanently.
-var version = "1.156.1"
+var version = "1.156.2"
 
 // How often the idle loop looks at the shipped agent_dist manifest. Update
 // checks never run while a job is executing.
@@ -727,8 +727,8 @@ func main() {
 			// The same tick settles the deployment files an upgrade replaces
 			// first (primitives/release_files.go): put back from the copies kept
 			// before the run if it stopped short, which also covers an agent
-			// that was killed with the upgrade. It also keeps the publisher's
-			// signed bytes (primitives/signed_copy.go).
+			// that was killed with the upgrade. It also keeps the signed bytes of
+			// the publisher and the host report (primitives/signed_copy.go).
 			settleEnv := execEnvFor(cfg, db)
 			settle := func() bool {
 				primitives.RecoverSelfUpdateFiles(settleEnv)
