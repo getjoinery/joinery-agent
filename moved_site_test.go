@@ -358,3 +358,23 @@ func TestMovedCheckOfAHeldContainer(t *testing.T) {
 		t.Fatalf("a name at this host's address is here: %v %v", out, err)
 	}
 }
+
+// A Joinery server is known by its own header, with or without a release in it;
+// a CDN's page or a parking page carries neither.
+func TestSaysJoinery(t *testing.T) {
+	for _, c := range []struct {
+		name, value string
+		want        bool
+	}{
+		{"X-Joinery", "1", true},
+		{"X-Joinery-Version", "0.8.700", true},
+		{"X-Joinery", " ", false},
+		{"Server", "cloudflare", false},
+	} {
+		h := http.Header{}
+		h.Set(c.name, c.value)
+		if got := saysJoinery(h); got != c.want {
+			t.Fatalf("%s: %q: got %v, want %v", c.name, c.value, got, c.want)
+		}
+	}
+}

@@ -28,7 +28,7 @@ package main
 //  4. Each name over https — certificate checked, no redirect followed, a
 //     fresh query string so no cache answers. The token coming back refuses;
 //     no answer, a certificate error or a 5xx refuses; an answer without
-//     Joinery's X-Joinery-Version header refuses, since it is not a Joinery
+//     Joinery's own header (saysJoinery) refuses, since it is not a Joinery
 //     server's (a CDN edge's challenge page or its cached copy of a site, a
 //     parking page); any other answer is another Joinery server holding the
 //     name. serve.php sets the header on every answer it routes, the probe
@@ -115,7 +115,7 @@ type movedSiteProber struct {
 	// resolve returns a name's addresses; none means it is not in DNS at all.
 	resolve func(ctx context.Context, name string) ([]string, error)
 	// remote fetches https://name + path from the public internet: the status,
-	// the body, and whether the answer carries Joinery's X-Joinery-Version.
+	// the body, and whether the answer carries Joinery's own header.
 	remote func(ctx context.Context, name, path string) (int, string, bool, error)
 	// random returns n random bytes as hex.
 	random func(n int) (string, error)
@@ -583,7 +583,14 @@ func fetchRemote(ctx context.Context, name, path string) (int, string, bool, err
 		return 0, "", false, err
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode, readCapped(resp), strings.TrimSpace(resp.Header.Get("X-Joinery-Version")) != "", nil
+	return resp.StatusCode, readCapped(resp), saysJoinery(resp.Header), nil
+}
+
+// saysJoinery reports whether an answer came from a Joinery site: every page
+// serve.php routes carries X-Joinery. A site on a release before that header
+// says X-Joinery-Version, the same answer with its release in it.
+func saysJoinery(h http.Header) bool {
+	return strings.TrimSpace(h.Get("X-Joinery")) != "" || strings.TrimSpace(h.Get("X-Joinery-Version")) != ""
 }
 
 // resolveName separates "no such name" (no addresses) from "could not ask".

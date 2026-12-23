@@ -548,6 +548,14 @@ func (r *RemoteSource) claim(ctx context.Context) (*RemoteJob, error) {
 				claimBody["server_manager"] = "inactive"
 			}
 		}
+		// The release this machine's site runs, from its VERSION file. A site
+		// does not say it in public, so this is how the management node knows
+		// it from one check-in to the next. Left out on a machine with no
+		// site, or when the file is missing or no release number, so the
+		// plane keeps the last; and over its cap, which would refuse the poll.
+		if v := primitives.InstalledVersion(r.env); v != "" && len(v) <= maxSiteReleaseBytes {
+			claimBody["site_release"] = v
+		}
 		// How far the site's setup wizard has got (specs/wizard_help_from_getjoinery.md,
 		// section 3): step keys and closed-set words the site recorded, no text.
 		// Left out when there is no good record, so the plane keeps the last.
@@ -701,6 +709,9 @@ var undeclaredFieldName = regexp.MustCompile(`undeclared field: ([a-z][a-z0-9_]{
 // maxRefusedFields bounds the per-field fallback: a plane refusing more than
 // this is not an older plane missing a field or two.
 const maxRefusedFields = 8
+
+// maxSiteReleaseBytes is the longest release number the plane takes on a claim.
+const maxSiteReleaseBytes = 20
 
 // runJob executes one primitive and reports the outcome, taking the job lock
 // for the duration. The poll loop does not use it: it holds the lock from

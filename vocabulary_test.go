@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -385,5 +386,45 @@ func TestClaimReportsTheLogAccessSwitch(t *testing.T) {
 	// no answer, and the field is left out rather than sent as "inactive".
 	if _, present := claimed["server_manager"]; present {
 		t.Fatalf("no database means no server_manager answer, got %v", claimed["server_manager"])
+	}
+}
+
+// The release the site runs rides every poll, read from the site's own VERSION
+// file: it is how the management node knows it, a site does not say it in
+// public. Nothing but a release number is ever sent, because a field the plane
+// refuses costs the node its whole poll.
+func TestClaimReportsTheSitesRelease(t *testing.T) {
+	var claimed map[string]interface{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		claimed = nil
+		json.NewDecoder(req.Body).Decode(&claimed)
+		w.Write([]byte(`{"api_version":"1.0","data":{"job":null}}`))
+	}))
+	defer server.Close()
+	t.Setenv("AGENT_STATE_DIR", t.TempDir())
+	src := testSource(t, testIdentity(t, server.URL, 7))
+	versionFile := filepath.Join(src.env.WebRoot, "VERSION")
+	for _, c := range []struct{ file, want string }{
+		{"", ""}, // no file
+		{"0.8.796\n", "0.8.796"},
+		{"0.8.797", "0.8.797"},
+		{"0.8.797-beta\n", ""},
+		{"0.8.7970000000000000000000\n", ""},
+	} {
+		if c.file != "" {
+			if err := os.WriteFile(versionFile, []byte(c.file), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := src.claim(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		got, present := claimed["site_release"]
+		if c.want == "" && present {
+			t.Fatalf("VERSION %q must send no release, got %v", c.file, got)
+		}
+		if c.want != "" && got != c.want {
+			t.Fatalf("VERSION %q must report %q, got %v", c.file, c.want, got)
+		}
 	}
 }
