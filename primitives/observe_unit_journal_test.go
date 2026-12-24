@@ -110,11 +110,17 @@ func TestUnitJournalNeverOffersSshd(t *testing.T) {
 }
 
 // The host converger's journal is the only record of which installer failed a
-// run on a host with a data root, so it stays on the list.
-func TestUnitJournalReadsTheHostConverger(t *testing.T) {
-	p, _ := Lookup("unit_journal")
-	if _, err := Validate(p.Params, map[string]interface{}{"unit": "joinery-host-converger"}); err != nil {
-		t.Errorf("joinery-host-converger must validate: %v", err)
+// run on a host with a data root, and the platform's own timed services say
+// nowhere else why one failed, so they stay on the list; and what can be read
+// can be cleared.
+func TestUnitJournalReadsThePlatformsOwnServices(t *testing.T) {
+	for _, word := range []string{"unit_journal", "reset_failed_unit"} {
+		p, _ := Lookup(word)
+		for _, unit := range []string{"joinery-host-converger", "joinery-security-check", "joinery-package-fix-auto", "joinery-site-refresh", "joinery-limits"} {
+			if _, err := Validate(p.Params, map[string]interface{}{"unit": unit}); err != nil {
+				t.Errorf("%s: %s must validate: %v", word, unit, err)
+			}
+		}
 	}
 }
 

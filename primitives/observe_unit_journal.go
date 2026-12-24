@@ -64,7 +64,10 @@ import (
 //     runs, and a switch that cannot be read reads OFF. On a machine with no
 //     site the units are the host's, whose only owner is the management
 //     node's operator, so there is no switch to ask (log_access.go). No unit
-//     on the list carries a container's output. The one unit whose journal
+//     on the list carries a container's own log. joinery-site-refresh quotes a
+//     little from a site: the command line of the backup, restore or upgrade
+//     it is busy with, a package name it declares, and the end of a failed
+//     image build. The one unit whose journal
 //     is about the sites' members (joinery-mail-gateway: sign-ins, addresses)
 //     is refused there (SitelessRefuses).
 //   - Carry anything unmasked. The node's redactor runs over the script's
@@ -138,7 +141,10 @@ func init() {
 // housekeeping units that turn up failed on an ordinary Debian box, the
 // mail apps gateway (host_report's mail_gateway), and the host converger, whose
 // journal is the only record of which installer failed a run on a host with a
-// data root (host_converger.last says only that one did).
+// data root (host_converger.last says only that one did); and the platform's
+// own timed services (the look for security fixes, the package fix builds, the
+// replacement of site containers, the outbound limits), which name packages,
+// sites and versions and no member.
 var unitJournalUnits = []string{
 	"fail2ban",
 	"apache2",
@@ -154,6 +160,10 @@ var unitJournalUnits = []string{
 	"e2scrub_all",
 	"joinery-mail-gateway",
 	"joinery-host-converger",
+	"joinery-security-check",
+	"joinery-package-fix-auto",
+	"joinery-site-refresh",
+	"joinery-limits",
 }
 
 // unitJournalCountMarkers is the closed list of things `count` counts, and a

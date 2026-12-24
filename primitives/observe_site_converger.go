@@ -52,8 +52,8 @@ import "time"
 //     (site_log_access.go in the agent), not the host's. The host's owner is
 //     not the site's: on a machine with no site there is no host switch at
 //     all, and the site's owner is the one person whose leave this needs.
-//   - Carry anything unmasked. ScriptSpec.Redact runs the node's redactor over
-//     the script's output before it is returned.
+//   - Carry anything unmasked. maskOutput runs the node's redactor over
+//     every script's output before it is returned.
 //   - Change anything. The engine's ps and inspect, /proc, and bounded reads.
 //     Starting a converge is a different word (host_converge, operate).
 //

@@ -73,7 +73,8 @@ func init() {
 			// The epoch envelopes the page's objects are sealed under, keyed
 			// by epoch id (backup_run's map, same bounds), and the page
 			// itself, keyed by the object's bare name in the index and
-			// bounded at one page. Both absent on a survey.
+			// bounded at one page. A survey carries envelopes, so files this
+			// node cannot open are named last, and no objects.
 			{Name: "epoch_envelope_urls", Type: ParamMap,
 				MaxEntries: 64, MaxKeyLen: 32, MaxLen: 2048,
 				KeyPattern: epochIDPattern,
