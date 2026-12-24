@@ -30,9 +30,9 @@ import (
 //     site pattern here, and the script refuses any container whose name is
 //     not its own SITENAME — the shape install.sh creates — so an operator's
 //     database or proxy container is out of reach whatever it is called.
-//   - Remove, stop, exec into, pull or run anything. The script's only
-//     changing verb is restart, pinned by its gate.
-//   - Read anything. It prints compiled states.
+//   - Remove, stop or pull anything, or choose what runs in a container: the
+//     one exec is a fixed script that holds the site's agent between two jobs.
+//   - Read anything. It prints compiled states. Its gate pins the verbs.
 func init() {
 	Register(Primitive{
 		Name:        "restart_container",
