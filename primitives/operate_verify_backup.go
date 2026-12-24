@@ -3,6 +3,7 @@ package primitives
 import (
 	"encoding/json"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -24,6 +25,12 @@ import (
 // node's own PostgreSQL, counts what came back, and deletes both. Level 1 —
 // the shelf check — is the plane's and needs no job.
 //
+// TWO KINDS OF BACKUP, and a job names exactly one. A chain by chain_id, with
+// its manifest's link; a standalone backup (one archive that needs no other) by
+// filename, its archive's bare name, with links to the archive, its key file
+// and, when it has one, its offloaded-files index in artifact_urls. The rest is
+// the same for both. verifyBackupConfig holds a job to one of the two forms.
+//
 // ClassOperate, and that classification is doing real work: nothing on the
 // live site is touched at either level, so a verify needs no approval and can
 // run unattended on a schedule — which is the point of it. A future change
@@ -33,8 +40,9 @@ import (
 // EVERYTHING ABOUT WHAT MAY BE FETCHED IS stage_chain's. The script shares the
 // staging code (includes/BackupStaging.php), so a verify can never fetch
 // something a Prepare would refuse: the manifest is read on the node, the
-// artifact list comes from the manifest, every fetch is checked against the
-// node-side upload ledger, and the chain key is recovered from the node's own
+// artifact list comes from the manifest (for a standalone backup, from the
+// archive's own name), every fetch is checked against the node-side upload
+// ledger, and the data key is recovered from the node's own
 // config/backup_site_key. No key crosses and no bucket credential crosses —
 // there is no parameter below through which either could arrive.
 //
@@ -59,9 +67,16 @@ func init() {
 		Description: "Open and read one of this node's own backups, or rehearse restoring it into scratch, to prove it is recoverable.",
 		Params: []ParamSpec{
 			// The chain, by id — the same pattern stage_chain binds, for the
-			// same reason: it becomes a directory name on the node.
-			{Name: "chain_id", Type: ParamString, Required: true, MaxLen: 64,
+			// same reason: it becomes a directory name on the node. Sent for a
+			// chain and never beside filename (verifyBackupConfig).
+			{Name: "chain_id", Type: ParamString, MaxLen: 64,
 				Pattern: regexp.MustCompile(`^chain-[0-9_]+$`)},
+
+			// The standalone backup, by its archive's name: a name, never a
+			// path, the pattern download_backup binds. Sent for a standalone
+			// backup and never beside chain_id.
+			{Name: "filename", Type: ParamString, MaxLen: 255,
+				Pattern: backupFileName},
 
 			// Which shelf the chain came from, which decides which ledger the
 			// artifacts are checked against as they arrive.
@@ -74,10 +89,11 @@ func init() {
 			{Name: "level", Type: ParamInt, Required: true, Min: 2, Max: 3},
 
 			// The manifest's own signed link, fetched first — see stage_chain.
-			{Name: "manifest_url", Type: ParamString, Required: true, MaxLen: 2048,
+			// A chain needs it; a standalone backup has no manifest.
+			{Name: "manifest_url", Type: ParamString, MaxLen: 2048,
 				Pattern: signedURLPattern},
 
-			// Signed links for the chain's objects, keyed by bare artifact
+			// Signed links for the backup's objects, keyed by bare artifact
 			// name, bounded on every axis — see stage_chain, whose map this is.
 			{Name: "artifact_urls", Type: ParamMap, Required: true,
 				MaxEntries: chainLinksMax, MaxKeyLen: 255, MaxLen: 2048,
@@ -87,7 +103,7 @@ func init() {
 			// Verify as at this run rather than the newest. The scheduled
 			// verify never sends it — the newest run is the one a restore
 			// would start from — but an operator may pick any run from the
-			// node's Backups tab.
+			// node's Backups tab. A chain's only: a standalone backup is one run.
 			{Name: "seq", Type: ParamInt, Min: 0, Max: 100000},
 
 			// The run's offloaded files: the epoch envelopes to open, keyed by
@@ -127,17 +143,45 @@ func init() {
 const verifySampleMax = 20
 
 // verifyBackupConfig renders the script's configuration from validated params.
+//
+// Which params go together is decided here, and each wrong pairing is refused
+// by name: a job names one backup, a chain (with its manifest's link) or a
+// standalone archive (with neither a manifest nor a run number).
 func verifyBackupConfig(params Params) (string, error) {
+	hasChain, hasFile := params.Has("chain_id"), params.Has("filename")
+	if hasChain && hasFile {
+		return "", refusedf("params carry both chain_id and filename; a verify is of one backup")
+	}
+	if !hasChain && !hasFile {
+		return "", refusedf("params carry neither chain_id nor filename, so they name no backup to verify")
+	}
+
 	config := map[string]interface{}{
-		"chain_id":      params.String("chain_id"),
 		"profile":       params.String("profile"),
 		"level":         params.Int("level"),
-		"manifest_url":  params.String("manifest_url"),
 		"artifact_urls": params.Map("artifact_urls"),
 	}
-	// Absent means "the newest run", as it does for stage_chain.
-	if params.Has("seq") {
-		config["seq"] = params.Int("seq")
+	if hasFile {
+		filename := params.String("filename")
+		if !isBackupArtifact(filename) || !strings.HasSuffix(filename, ".enc") {
+			return "", refusedf("%q is not the name of an encrypted backup archive, so there is nothing in it to verify", filename)
+		}
+		for _, chainOnly := range []string{"manifest_url", "seq"} {
+			if params.Has(chainOnly) {
+				return "", refusedf("param %q belongs to a chain, and these params name the archive %s", chainOnly, filename)
+			}
+		}
+		config["filename"] = filename
+	} else {
+		if !params.Has("manifest_url") {
+			return "", refusedf("param %q is required for a chain", "manifest_url")
+		}
+		config["chain_id"] = params.String("chain_id")
+		config["manifest_url"] = params.String("manifest_url")
+		// Absent means "the newest run", as it does for stage_chain.
+		if params.Has("seq") {
+			config["seq"] = params.Int("seq")
+		}
 	}
 	// Absent means the run's offloaded files were not linked; the script
 	// answers for that by name rather than guessing.

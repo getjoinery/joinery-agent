@@ -280,3 +280,143 @@ func TestVerifyBackupObjectLinksAreBounded(t *testing.T) {
 		t.Errorf("an object map of %d links, over the sample of %d, should be refused", len(many), verifySampleMax)
 	}
 }
+
+// A standalone backup (one archive that needs no other) is named by its
+// archive's file name. A job names a chain or an archive, and never half of
+// each: which params go together is verifyBackupConfig's to say.
+
+const verifyArchive = "joinerytest-20261214_044520.tar.gz.enc"
+
+func standaloneVerify() map[string]interface{} {
+	return map[string]interface{}{
+		"filename": verifyArchive,
+		"profile":  "manager",
+		"level":    float64(2),
+		"artifact_urls": map[string]interface{}{
+			verifyArchive:                                 "https://x.invalid/a?X-Amz-Signature=a",
+			verifyArchive + ".keys.json":                  "https://x.invalid/k?X-Amz-Signature=b",
+			"joinerytest-20261214_044520.objects.json.gz": "https://x.invalid/i?X-Amz-Signature=c",
+		},
+	}
+}
+
+// renderVerify is what the dispatcher does with a job's params: validate, then
+// render the script's configuration. The first refusal comes back.
+func renderVerify(t *testing.T, raw map[string]interface{}) (string, error) {
+	t.Helper()
+	p := verifyPrimitive(t)
+	params, err := ValidateUpTo(p.Params, raw, p.paramsLimit())
+	if err != nil {
+		return "", err
+	}
+	return p.Script.StdinFrom(params)
+}
+
+func TestVerifyBackupTakesAStandaloneArchiveByName(t *testing.T) {
+	for _, name := range []string{verifyArchive, "joinerytest-20261214_044520.sql.gz.enc"} {
+		raw := standaloneVerify()
+		raw["filename"] = name
+		body, err := renderVerify(t, raw)
+		if err != nil {
+			t.Fatalf("a standalone verify of %s should validate and render: %v", name, err)
+		}
+		var config map[string]interface{}
+		if err := json.Unmarshal([]byte(body), &config); err != nil {
+			t.Fatal(err)
+		}
+		if config["filename"] != name || config["profile"] != "manager" || config["level"] != float64(2) {
+			t.Errorf("the config does not carry what was asked: %s", body)
+		}
+		if links, ok := config["artifact_urls"].(map[string]interface{}); !ok || len(links) != 3 {
+			t.Errorf("the three links should reach the script, got %v", config["artifact_urls"])
+		}
+		// The script refuses a key it does not expect, so what a chain needs
+		// is absent, not empty.
+		if len(config) != 4 {
+			t.Errorf("a standalone config holds four keys and nothing of a chain's: %s", body)
+		}
+	}
+}
+
+func TestVerifyBackupStandaloneCarriesTheObjectLinks(t *testing.T) {
+	raw := standaloneVerify()
+	raw["level"] = float64(3)
+	raw["epoch_envelope_urls"] = map[string]interface{}{"epoch-20260901_000000": "https://x.invalid/e?X-Amz-Signature=d"}
+	raw["object_urls"] = map[string]interface{}{"beach.jpg": "https://x.invalid/b?X-Amz-Signature=e"}
+	body, err := renderVerify(t, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"epoch_envelope_urls":{"epoch-20260901_000000"`, `"object_urls":{"beach.jpg"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("%s did not reach the script: %s", want, body)
+		}
+	}
+}
+
+func TestVerifyBackupNamesExactlyOneBackup(t *testing.T) {
+	chain := func() map[string]interface{} {
+		raw := verifyBase()
+		raw["level"] = float64(2)
+		return raw
+	}
+	with := func(raw map[string]interface{}, key string, value interface{}) map[string]interface{} {
+		raw[key] = value
+		return raw
+	}
+	without := func(raw map[string]interface{}, key string) map[string]interface{} {
+		delete(raw, key)
+		return raw
+	}
+	for _, c := range []struct {
+		what string
+		raw  map[string]interface{}
+		says string
+	}{
+		{"both a chain and an archive", with(chain(), "filename", verifyArchive), "both chain_id and filename"},
+		{"neither", without(standaloneVerify(), "filename"), "neither chain_id nor filename"},
+		{"an archive with a run number", with(standaloneVerify(), "seq", float64(0)), `"seq" belongs to a chain`},
+		{"an archive with a manifest", with(standaloneVerify(), "manifest_url", "https://x.invalid/m?X-Amz-Signature=a"), `"manifest_url" belongs to a chain`},
+		{"a chain with no manifest", without(chain(), "manifest_url"), `"manifest_url" is required`},
+		{"a path", with(standaloneVerify(), "filename", "../"+verifyArchive), `"filename" does not match`},
+		{"a folder and a name", with(standaloneVerify(), "filename", "chain-20260830_010203/files-0000.tar.gz.enc"), `"filename" does not match`},
+		{"an empty name", with(standaloneVerify(), "filename", ""), `"filename" does not match`},
+		{"a key file", with(standaloneVerify(), "filename", verifyArchive+".keys.json"), "not the name of an encrypted backup archive"},
+		{"an encrypted file that is no archive", with(standaloneVerify(), "filename", "notes.txt.enc"), "not the name of an encrypted backup archive"},
+		{"an archive that is not encrypted", with(standaloneVerify(), "filename", "joinerytest-20261214_044520.tar.gz"), "not the name of an encrypted backup archive"},
+	} {
+		body, err := renderVerify(t, c.raw)
+		if err == nil {
+			t.Errorf("%s was accepted: %s", c.what, body)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: the refusal does not say why\n got: %v\nwant: %s", c.what, err, c.says)
+		}
+	}
+}
+
+func TestVerifyBackupRendersAChainAsItAlwaysHas(t *testing.T) {
+	// Byte for byte: a node's script may be older than its agent, and it reads
+	// exactly these keys.
+	raw := verifyBase()
+	body, err := renderVerify(t, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"artifact_urls":{"files-0000.tar.gz.enc":"https://x.invalid/o?X-Amz-Signature=b"},"chain_id":"chain-20260830_010203","level":3,"manifest_url":"https://x.invalid/m?X-Amz-Signature=a","profile":"manager"}`
+	if body != want {
+		t.Errorf("a chain's config changed\n got: %s\nwant: %s", body, want)
+	}
+	raw["seq"] = float64(1)
+	raw["epoch_envelope_urls"] = map[string]interface{}{"epoch-20260901_000000": "https://x.invalid/e?X-Amz-Signature=c"}
+	raw["object_urls"] = map[string]interface{}{"beach.jpg": "https://x.invalid/b?X-Amz-Signature=d"}
+	body, err = renderVerify(t, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = `{"artifact_urls":{"files-0000.tar.gz.enc":"https://x.invalid/o?X-Amz-Signature=b"},"chain_id":"chain-20260830_010203","epoch_envelope_urls":{"epoch-20260901_000000":"https://x.invalid/e?X-Amz-Signature=c"},"level":3,"manifest_url":"https://x.invalid/m?X-Amz-Signature=a","object_urls":{"beach.jpg":"https://x.invalid/b?X-Amz-Signature=d"},"profile":"manager","seq":1}`
+	if body != want {
+		t.Errorf("a chain's config with every option changed\n got: %s\nwant: %s", body, want)
+	}
+}
