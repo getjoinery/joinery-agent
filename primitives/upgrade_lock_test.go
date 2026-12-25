@@ -34,17 +34,24 @@ func TestLockHeldInReadsTheKernelsTable(t *testing.T) {
 	}
 }
 
-func upgradeSite(t *testing.T) (*ExecEnv, string) {
+// A site with both lock files. which: 0 root's, 1 the one in uploads/.
+func upgradeSite(t *testing.T, which int) (*ExecEnv, string) {
 	t.Helper()
-	root := t.TempDir()
+	root, was := t.TempDir(), upgradeStateDir
+	upgradeStateDir = t.TempDir()
+	t.Cleanup(func() { upgradeStateDir = was })
 	if err := os.MkdirAll(filepath.Join(root, "uploads"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	path := UpgradeLockPath(root)
-	if err := os.WriteFile(path, nil, 0o666); err != nil {
-		t.Fatal(err)
+	for _, path := range UpgradeLockPaths(root) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	return &ExecEnv{SiteRoot: root}, path
+	return &ExecEnv{SiteRoot: root}, UpgradeLockPaths(root)[which]
 }
 
 // The lock as upgrade.php takes it: its own open file, LOCK_EX, never waiting.
@@ -61,37 +68,44 @@ func takeLock(t *testing.T, path string) (*os.File, bool) {
 	return f, true
 }
 
-func TestUpgradeRunningIsTheLockBeingHeld(t *testing.T) {
-	env, path := upgradeSite(t)
-	if UpgradeRunning(env) || !lockFree(path) {
-		t.Fatal("a lock file nothing holds is no upgrade")
-	}
-	f, ok := takeLock(t, path)
-	if !ok {
-		t.Fatal("the lock could not be taken")
-	}
-	if !UpgradeRunning(env) || lockFree(path) {
-		t.Fatal("a held lock is an upgrade running")
-	}
-	f.Close()
-	if UpgradeRunning(env) || !lockFree(path) {
-		t.Fatal("a lock released (as when upgrade.php exits, however it ends) is no upgrade")
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if UpgradeRunning(env) || !lockFree(path) {
-		t.Fatal("no lock file is no upgrade")
+func TestUpgradeRunningIsEitherLockBeingHeld(t *testing.T) {
+	for which, name := range []string{"root's own", "the one in uploads"} {
+		t.Run(name, func(t *testing.T) { upgradeRunningIsTheLockBeingHeld(t, which) })
 	}
 	if UpgradeRunning(&ExecEnv{}) {
 		t.Fatal("a machine with no site runs no site upgrade")
 	}
 }
 
+func upgradeRunningIsTheLockBeingHeld(t *testing.T, which int) {
+	env, path := upgradeSite(t, which)
+	free := func() bool { return upgradeLocksFree(env.SiteRoot) }
+	if UpgradeRunning(env) || !free() {
+		t.Fatal("a lock file nothing holds is no upgrade")
+	}
+	f, ok := takeLock(t, path)
+	if !ok {
+		t.Fatal("the lock could not be taken")
+	}
+	if !UpgradeRunning(env) || free() {
+		t.Fatal("a held lock is an upgrade running")
+	}
+	f.Close()
+	if UpgradeRunning(env) || !free() {
+		t.Fatal("a lock released (as when upgrade.php exits, however it ends) is no upgrade")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if UpgradeRunning(env) || !free() {
+		t.Fatal("no lock file is no upgrade")
+	}
+}
+
 // upgrade.php refuses to start when it cannot take the lock at once. Asking
 // whether an upgrade runs, however often, must never be the reason.
 func TestAskingNeverTurnsAnUpgradeAway(t *testing.T) {
-	env, path := upgradeSite(t)
+	env, path := upgradeSite(t, 0)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)

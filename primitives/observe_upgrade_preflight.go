@@ -73,8 +73,11 @@ func runUpgradePreflight(ctx context.Context, env *ExecEnv, _ Params) (map[strin
 		add("version", true, v)
 	}
 
-	add("lock", lockFree(filepath.Join(env.SiteRoot, "uploads", ".upgrade.lock")),
-		lockReason(filepath.Join(env.SiteRoot, "uploads", ".upgrade.lock")))
+	if upgradeLocksFree(env.SiteRoot) {
+		add("lock", true, "no upgrade is running")
+	} else {
+		add("lock", false, "another upgrade holds the upgrade lock")
+	}
 
 	var st unix.Statfs_t
 	if err := unix.Statfs(env.SiteRoot, &st); err != nil {
@@ -108,7 +111,7 @@ func joinNames(names []string) string {
 	return out
 }
 
-// lockFree reports whether nothing holds the upgrade lock: a lock file that does
+// lockFree reports whether nothing holds the lock at path: a lock file that does
 // not exist is free, and so is one the kernel's lock table lists no lock on
 // (upgrade_lock.go: asked without taking it, so an upgrade starting that moment
 // is never turned away). Only where the table cannot be read is the lock tried.
@@ -126,13 +129,6 @@ func lockFree(path string) bool {
 	}
 	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	return true
-}
-
-func lockReason(path string) string {
-	if lockFree(path) {
-		return "no upgrade is running"
-	}
-	return "another upgrade holds the upgrade lock"
 }
 
 // themeCheck reads the active theme's name from the site's own settings and

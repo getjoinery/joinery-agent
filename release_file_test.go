@@ -86,7 +86,7 @@ func TestThePollSaysNothingOfTheFilesWhileAnUpgradeRuns(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "public_html", "utils", "upgrade.php"), []byte("<?php // 0.8.520"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	lock := primitives.UpgradeLockPath(root)
+	lock := primitives.UpgradeLockPaths(root)[1]
 	if err := os.MkdirAll(filepath.Dir(lock), 0o755); err != nil {
 		t.Fatal(err)
 	}

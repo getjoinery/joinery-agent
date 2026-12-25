@@ -388,7 +388,7 @@ func (g *SelfUpdateGuard) Finish() { RecoverSelfUpdateFiles(g.env) }
 func RecoverSelfUpdateFiles(env *ExecEnv) {
 	// An upgrade still running (an orphan of an agent that was restarted) is
 	// mid-way through its own work; its files are not ours to touch.
-	if env == nil || env.SiteRoot == "" || !lockFree(filepath.Join(env.SiteRoot, "uploads", ".upgrade.lock")) {
+	if env == nil || env.SiteRoot == "" || !upgradeLocksFree(env.SiteRoot) {
 		return
 	}
 	restored, err := RestoreSelfUpdateFiles(env)

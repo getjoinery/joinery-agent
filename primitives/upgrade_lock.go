@@ -12,8 +12,8 @@ import (
 
 // Whether an upgrade is running on this site, asked of the kernel's lock table.
 //
-// upgrade.php holds SITE/uploads/.upgrade.lock (flock, LOCK_EX) for its whole
-// run, and takes it with LOCK_NB: a run that finds it held refuses to start. So
+// upgrade.php holds the site's upgrade lock (flock, LOCK_EX) for its whole run,
+// and takes it with LOCK_NB: a run that finds it held refuses to start. So
 // asking by taking the lock, even for a moment, can turn an upgrade away. The
 // question is answered here by reading /proc/locks for a lock on the file's
 // device and inode instead, which no upgrade can collide with.
@@ -24,9 +24,18 @@ import (
 
 const procLocks = "/proc/locks"
 
-// UpgradeLockPath is the lock upgrade.php holds while it runs.
-func UpgradeLockPath(siteRoot string) string {
-	return filepath.Join(siteRoot, "uploads", ".upgrade.lock")
+// upgradeStateDir holds root's own folder for each site.
+var upgradeStateDir = "/var/lib/joinery/sites"
+
+// UpgradeLockPaths are the locks upgrade.php holds while it runs: root's, in
+// root's own folder for the site, and the one in uploads/, which a run that is
+// not root holds, and a run of an earlier release. An upgrade runs when either
+// is held.
+func UpgradeLockPaths(siteRoot string) []string {
+	return []string{
+		filepath.Join(upgradeStateDir, filepath.Base(filepath.Clean(siteRoot)), "upgrade.lock"),
+		filepath.Join(siteRoot, "uploads", ".upgrade.lock"),
+	}
 }
 
 // UpgradeRunning reports whether something holds this site's upgrade lock. A
@@ -35,8 +44,23 @@ func UpgradeRunning(env *ExecEnv) bool {
 	if env == nil || env.SiteRoot == "" {
 		return false
 	}
-	held, known := lockHeld(UpgradeLockPath(env.SiteRoot))
-	return known && held
+	for _, path := range UpgradeLockPaths(env.SiteRoot) {
+		if held, known := lockHeld(path); known && held {
+			return true
+		}
+	}
+	return false
+}
+
+// upgradeLocksFree reports whether nothing holds either lock. Unlike
+// UpgradeRunning, a lock that cannot be looked at is not free.
+func upgradeLocksFree(siteRoot string) bool {
+	for _, path := range UpgradeLockPaths(siteRoot) {
+		if !lockFree(path) {
+			return false
+		}
+	}
+	return true
 }
 
 // lockHeld reports whether the kernel lists a lock on path, and whether it could
