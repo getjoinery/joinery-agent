@@ -161,6 +161,45 @@ func TestARootedManifestIsNotThisCheck(t *testing.T) {
 	wantVerdict(t, releaseTreeChecks{releaseKeys: releaseKeysOf(pub)}.verifyPackageDir(dir), pkgUnreadable)
 }
 
+// A plugin as install.sh unpacks one: its manifest names each file from the
+// site's root, and it sits at that very place.
+func writePlugin(t *testing.T, priv ed25519.PrivateKey, at string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), filepath.FromSlash(at))
+	files := map[string]string{"plugin.json": "{}\n", "includes/A.php": "<?php\n"}
+	body := ""
+	for _, name := range []string{"includes/A.php", "plugin.json"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(files[name]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		body += sumHex([]byte(files[name])) + "  public_html/plugins/shop/" + name + "\n"
+	}
+	os.WriteFile(filepath.Join(dir, primitivesManifestName), []byte(body), 0o644)
+	os.WriteFile(filepath.Join(dir, primitivesSignatureName), []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(body)))), 0o644)
+	return dir
+}
+
+func TestASignedPluginPassesWhereItsManifestSaysItIs(t *testing.T) {
+	pub, priv := newReleaseKey(t)
+	c := releaseTreeChecks{releaseKeys: releaseKeysOf(pub), keyDir: t.TempDir()}
+	dir := writePlugin(t, priv, "public_html/plugins/shop")
+	wantVerdict(t, c.verifyPackageDir(dir), pkgSigned)
+	// Another plugin's name, or a theme's place, is not where it belongs.
+	wantVerdict(t, c.verifyPackageDir(writePlugin(t, priv, "public_html/plugins/other")), pkgUnreadable)
+	wantVerdict(t, c.verifyPackageDir(writePlugin(t, priv, "public_html/theme/shop")), pkgUnreadable)
+
+	os.WriteFile(filepath.Join(dir, "includes", "B.php"), []byte("<?php evil();\n"), 0o644)
+	wantVerdict(t, c.verifyPackageDir(dir), pkgExtraFile)
+	os.Remove(filepath.Join(dir, "includes", "B.php"))
+	// The manifest's own name deeper in the package is a file like any other.
+	os.WriteFile(filepath.Join(dir, "includes", primitivesManifestName), []byte("x\n"), 0o644)
+	wantVerdict(t, c.verifyPackageDir(dir), pkgExtraFile)
+	os.Remove(filepath.Join(dir, "includes", primitivesManifestName))
+	os.WriteFile(filepath.Join(dir, "includes", "A.php"), []byte("<?php evil();\n"), 0o644)
+	wantVerdict(t, c.verifyPackageDir(dir), pkgTampered)
+}
+
 func loggedChecks(t *testing.T, pub ed25519.PublicKey, sk testStatementKey, l testLog) releaseTreeChecks {
 	held := keysOf(sk, l)
 	return releaseTreeChecks{releaseKeys: releaseKeysOf(pub), keyDir: t.TempDir(), held: func() releaseLogKeys { return held }}

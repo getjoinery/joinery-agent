@@ -151,8 +151,8 @@ func cliJoin(args []string) int {
 	if planeURL == "" {
 		return cliError("join needs a management node: joinery-agent join --management-node=https://plane.example.com")
 	}
-	if !strings.HasPrefix(planeURL, "https://") && !strings.HasPrefix(planeURL, "http://") {
-		return cliError("the management node must be a full URL including the scheme, e.g. https://%s", planeURL)
+	if why := joinAddressRefusal(planeURL); why != "" {
+		return cliError("%s", why)
 	}
 
 	if existing, err := LoadIdentity(IdentityPath()); err == nil && existing != nil {

@@ -695,11 +695,18 @@ func verifyBundleTree(root string, keys []ed25519.PublicKey) (string, ed25519.Pu
 // (a release's, PackageSignature::excluded); the manifest and its signature
 // are never listed.
 func verifySignedTree(root string, keys []ed25519.PublicKey, what string, unlisted func(rel string) bool) ([]byte, ed25519.PublicKey, error) {
-	body, err := os.ReadFile(filepath.Join(root, primitivesManifestName))
+	return verifySignedDir(root, root, keys, what, unlisted)
+}
+
+// verifySignedDir is the same for one directory of a tree: the manifest and
+// its signature are in dir and list every file of dir, each by its path from
+// tree (a plugin's says public_html/plugins/NAME/...).
+func verifySignedDir(tree, dir string, keys []ed25519.PublicKey, what string, unlisted func(rel string) bool) ([]byte, ed25519.PublicKey, error) {
+	body, err := os.ReadFile(filepath.Join(dir, primitivesManifestName))
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s carries no %s, so nothing in it can be verified", what, primitivesManifestName)
 	}
-	sigRaw, err := os.ReadFile(filepath.Join(root, primitivesSignatureName))
+	sigRaw, err := os.ReadFile(filepath.Join(dir, primitivesSignatureName))
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s's manifest carries no signature", what)
 	}
@@ -708,7 +715,7 @@ func verifySignedTree(root string, keys []ed25519.PublicKey, what string, unlist
 		return nil, nil, fmt.Errorf("%s's manifest signature is not readable base64", what)
 	}
 
-	verifier, err := primitives.NewSignedTreeVerifierKeys(root, body, signature, keys)
+	verifier, err := primitives.NewSignedTreeVerifierKeys(tree, body, signature, keys)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s's manifest does not verify: %w", what, err)
 	}
@@ -716,7 +723,7 @@ func verifySignedTree(root string, keys []ed25519.PublicKey, what string, unlist
 	listed := map[string]bool{}
 	for rel := range verifier.Hashes {
 		listed[rel] = true
-		if err := verifier.Verify(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+		if err := verifier.Verify(filepath.Join(tree, filepath.FromSlash(rel))); err != nil {
 			kind := treeFaultTampered
 			if errors.Is(err, fs.ErrNotExist) {
 				kind = treeFaultMissing
@@ -728,21 +735,21 @@ func verifySignedTree(root string, keys []ed25519.PublicKey, what string, unlist
 	// The other side of the check. A tar can ADD a file as easily as change
 	// one, and an unlisted script sitting beside a listed one would be a file
 	// nothing verified in a tree the agent otherwise trusts.
-	err = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+	err = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
 		if info.IsDir() {
 			return nil
 		}
-		rel, relErr := filepath.Rel(root, path)
+		if path == filepath.Join(dir, primitivesManifestName) || path == filepath.Join(dir, primitivesSignatureName) {
+			return nil
+		}
+		rel, relErr := filepath.Rel(tree, path)
 		if relErr != nil {
 			return relErr
 		}
 		rel = filepath.ToSlash(rel)
-		if rel == primitivesManifestName || rel == primitivesSignatureName {
-			return nil
-		}
 		if !listed[rel] && (unlisted == nil || !unlisted(rel)) {
 			return &treeFault{kind: treeFaultExtra, err: fmt.Errorf("%s carries %s, which its own manifest does not list", what, rel)}
 		}

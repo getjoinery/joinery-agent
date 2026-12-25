@@ -8,9 +8,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -416,8 +419,38 @@ func claimedNameFor(siteRoot string) string {
 	return hostname
 }
 
+// joinAddressRefusal says why a management node may not be asked at this
+// address, or "". Its answers run as root here and carry no signature of their
+// own, so the connection has to say who is speaking: https does. Plain http is
+// for a test network, and only where the address itself is a private one. A
+// name is not enough, for whoever sits on the path also answers for the name.
+func joinAddressRefusal(planeURL string) string {
+	u, err := url.Parse(planeURL)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return fmt.Sprintf("the management node must be a full address that begins with https://, not %q", planeURL)
+	}
+	if u.Scheme == "https" || u.Hostname() == "localhost" {
+		return ""
+	}
+	if ip, err := netip.ParseAddr(u.Hostname()); err == nil {
+		ip = ip.Unmap()
+		if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || sharedRange.Contains(ip) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("the management node's address must begin with https:// (%s). "+
+		"Over http anybody on the way could answer in its place and run commands on this machine; "+
+		"http is accepted only for a private IP address on a test network", planeURL)
+}
+
+// sharedRange is carrier-grade NAT, where a tailnet's addresses are.
+var sharedRange = netip.MustParsePrefix("100.64.0.0/10")
+
 // callJoin sends the join (first ask, or renewal) or the lighter status poll.
 func (w *JoinWatcher) callJoin(ctx context.Context, planeURL string, staged *stagedIdentity, hostname string, sendJoin bool) (*joinStatusResponse, error) {
+	if why := joinAddressRefusal(planeURL); why != "" {
+		return nil, errors.New(why)
+	}
 	var path string
 	var payload map[string]interface{}
 	if sendJoin {

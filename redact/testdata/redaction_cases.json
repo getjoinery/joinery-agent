@@ -1,0 +1,494 @@
+[
+    {
+        "in": "GET /verify-email?act_code=Zq7made0up&x=1 HTTP/1.1",
+        "out": "GET /verify-email?act_code=******** HTTP/1.1"
+    },
+    {
+        "in": "GET /password-reset-2?act_code=Ab3xY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7q HTTP/1.1",
+        "out": "GET /password-reset-2?act_code=******** HTTP/1.1"
+    },
+    {
+        "in": "\"request_uri\":\"/password-reset-2?act_code=Zq7made0up\",\"request_method\":\"GET\"",
+        "out": "\"request_uri\":\"/password-reset-2?act_code=********"
+    },
+    {
+        "in": ", referer: https://example.org/password-reset-2?act_code=Zq7made0up",
+        "out": ", referer: https://example.org/password-reset-2?act_code=********"
+    },
+    {
+        "in": "GET /oauth/callback?state=abc&code=Zq7made0up HTTP/1.1",
+        "out": "GET /oauth/callback?state=********&code=******** HTTP/1.1"
+    },
+    {
+        "in": "{\"client_secret\":\"Zq7made0up\"}",
+        "out": "{\"client_secret\":\"********\"}"
+    },
+    {
+        "in": "'client_secret' => 'Zq7made0up'",
+        "out": "'client_secret' => '********'"
+    },
+    {
+        "in": "{\"smtp_password\":\"Zq7made0up\"}",
+        "out": "{\"smtp_password\":\"********\"}"
+    },
+    {
+        "in": "{\"access_token\":\"Zq7made0up\"}",
+        "out": "{\"access_token\":\"********\"}"
+    },
+    {
+        "in": "{\"refresh_token\":\"Zq7made0up\"}",
+        "out": "{\"refresh_token\":\"********\"}"
+    },
+    {
+        "in": "{\"stripe_api_key\":\"Zq7made0up\"}",
+        "out": "{\"stripe_api_key\":\"********\"}"
+    },
+    {
+        "in": "{\"password\":\"Zq7made0up\"}",
+        "out": "{\"password\":\"********\"}"
+    },
+    {
+        "in": "{\"message\":\"body {\\\"password\\\":\\\"Zq7made0up\\\"}\"}",
+        "out": "{\"message\":\"body {\\\"password\\\":\\\"********\\\"}\"}"
+    },
+    {
+        "in": "{\"message\":\"body {\\\"client_secret\\\":\\\"Zq7made0up\\\"}\"}",
+        "out": "{\"message\":\"body {\\\"client_secret\\\":\\\"********\\\"}\"}"
+    },
+    {
+        "in": "    [password] => Zq7made0up\n",
+        "out": "    [password] => ********\n"
+    },
+    {
+        "in": "    [client_secret] => Zq7made0up\n",
+        "out": "    [client_secret] => ********\n"
+    },
+    {
+        "in": "{\"password\":\"it'sZq7made0up\"}",
+        "out": "{\"password\":\"********\"}"
+    },
+    {
+        "in": "client_id=1&client_secret=Zq7made0up&grant=1",
+        "out": "client_id=1&client_secret=********"
+    },
+    {
+        "in": "password=Zq7made0up",
+        "out": "password=********"
+    },
+    {
+        "in": "password: Zq7made0up",
+        "out": "password: ********"
+    },
+    {
+        "in": "dbpassword: Zq7made0up",
+        "out": "dbpassword: ********"
+    },
+    {
+        "in": "token: Zq7made0up",
+        "out": "token: Zq7made0up"
+    },
+    {
+        "in": "X-Api-Key: Zq7made0up",
+        "out": "X-Api-Key: ********"
+    },
+    {
+        "in": "Cookie: PHPSESSID=Zq7made0up; a=b",
+        "out": "Cookie: ********"
+    },
+    {
+        "in": "Cookie: PHPSESSID=q1w2e3r4t5y6u7i8o9p0a1s2d3",
+        "out": "Cookie: ********"
+    },
+    {
+        "in": "Set-Cookie: remember=Zq7made0up; path=/",
+        "out": "Set-Cookie: ********"
+    },
+    {
+        "in": "Authorization: Basic dXNlcjpacTdtYWRlMHVw",
+        "out": "Authorization: Basic ********"
+    },
+    {
+        "in": "Authorization: Bearer Zq7made0up",
+        "out": "Authorization: Bearer ********"
+    },
+    {
+        "in": "Invalid API Key provided: sk\u005flive_Ab3xY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7q",
+        "out": "Invalid API Key provided: sk_live_********"
+    },
+    {
+        "in": "rk\u005flive_Ab3xY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7q",
+        "out": "rk_live_********"
+    },
+    {
+        "in": "whsec\u005fAb3xY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7q",
+        "out": "whsec_********"
+    },
+    {
+        "in": "sk\u002dant-api03-Ab3xY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7q",
+        "out": "sk-********"
+    },
+    {
+        "in": "fw_Ab3xY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7q",
+        "out": "fw_********"
+    },
+    {
+        "in": "ghp\u005fAb3xY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7q",
+        "out": "ghp_********"
+    },
+    {
+        "in": "xoxb\u002d123-456-Ab3xY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7q",
+        "out": "xoxb-********"
+    },
+    {
+        "in": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+        "out": "<token>"
+    },
+    {
+        "in": "GET /d/Ab3_xY7q-Ab3xY7qAb3xY7q_Ab3xY7qAb3xY7q HTTP/1.1",
+        "out": "GET /d/Ab3_xY7q-Ab3xY7qAb3xY7q_Ab3xY7qAb3xY7q HTTP/1.1"
+    },
+    {
+        "in": "hash a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2 end",
+        "out": "hash <token> end"
+    },
+    {
+        "in": "-----BEGIN PRIVATE KEY-----\nAb3xY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7q/Ab3xY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7q\n-----END PRIVATE KEY-----",
+        "out": "-----BEGIN PRIVATE KEY-----\nAb3xY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7q/Ab3xY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7qxY7q\n-----END PRIVATE KEY-----"
+    },
+    {
+        "in": "https://bob:Zq7made0up@example.org/x",
+        "out": "https://bob:********@example.org/x"
+    },
+    {
+        "in": "mysql --password Zq7made0up",
+        "out": "mysql --password Zq7made0up"
+    },
+    {
+        "in": "mysql --password=Zq7made0up",
+        "out": "mysql --password=********"
+    },
+    {
+        "in": "PGPASSWORD=Zq7made0up psql",
+        "out": "PGPASSWORD=******** psql"
+    },
+    {
+        "in": "DETAIL:  Key (usr_name)=(Zq7made0up) already exists.",
+        "out": "DETAIL:  Key (usr_name)=(<value>) already exists."
+    },
+    {
+        "in": "DETAIL:  Failing row contains (1, Zq7made0up, null).",
+        "out": "DETAIL:  Failing row contains (<row>)"
+    },
+    {
+        "in": "parameters: $1 = 'Zq7made0up'",
+        "out": "parameters: <values>"
+    },
+    {
+        "in": "ERROR:  invalid input syntax for type integer: \"Zq7made0up\"",
+        "out": "ERROR:  invalid input syntax for type integer: <value>"
+    },
+    {
+        "in": "password2=Zq7made0up",
+        "out": "password2=********"
+    },
+    {
+        "in": "password_again=Zq7made0up",
+        "out": "password_again=********"
+    },
+    {
+        "in": "usr_password_again=Zq7made0up",
+        "out": "usr_password_again=********"
+    },
+    {
+        "in": "secret_box_key=Zq7made0up",
+        "out": "secret_box_key=********"
+    },
+    {
+        "in": "token2=Zq7made0up",
+        "out": "token2=Zq7made0up"
+    },
+    {
+        "in": "passphrase=Zq7made0up",
+        "out": "passphrase=********"
+    },
+    {
+        "in": "TOTP_CODE=Zq7made0up",
+        "out": "TOTP_CODE=Zq7made0up"
+    },
+    {
+        "in": "'secret_box_key' => 'Zq7made0up'",
+        "out": "'secret_box_key' => '********'"
+    },
+    {
+        "in": "['dbpassword'] = 'Zq7made0up';",
+        "out": "['dbpassword'] = '********';"
+    },
+    {
+        "in": "\"usr_password\":\"Zq7made0up\"",
+        "out": "\"usr_password\":\"********\""
+    },
+    {
+        "in": "?t=Zq7made0up",
+        "out": "?t=********"
+    },
+    {
+        "in": "?hash=Zq7made0up",
+        "out": "?hash=********"
+    },
+    {
+        "in": "?c=Zq7made0up",
+        "out": "?c=********"
+    },
+    {
+        "in": "/s/Zq7made0up",
+        "out": "/s/Zq7made0up"
+    },
+    {
+        "in": "smtp_password = Zq7made0up",
+        "out": "smtp_password = ********"
+    },
+    {
+        "in": "password = Zq7made0up",
+        "out": "password = ********"
+    },
+    {
+        "in": "dbpassword => Zq7made0up",
+        "out": "dbpassword => ********"
+    },
+    {
+        "in": "\"passphrase\":\"Zq7made0up\"",
+        "out": "\"passphrase\":\"********\""
+    },
+    {
+        "in": "'api-key' => 'Zq7made0up'",
+        "out": "'api-key' => '********'"
+    },
+    {
+        "in": "x-api-key=Zq7made0up",
+        "out": "x-api-key=********"
+    },
+    {
+        "in": "'password' => 'it\\'sZq7made0up'",
+        "out": "'password' => '********'"
+    },
+    {
+        "in": "{\"password\":\"a\\\"Zq7made0up\",\"next\":\"kept\"}",
+        "out": "{\"password\":\"********\",\"next\":\"kept\"}"
+    },
+    {
+        "in": "{\"m\":\"{\\\"password\\\":\\\"a\\\\\\\"Zq7made0up\\\",\\\"next\\\":\\\"kept\\\"}\"}",
+        "out": "{\"m\":\"{\\\"password\\\":\\\"********\\\",\\\"next\\\":\\\"kept\\\"}\"}"
+    },
+    {
+        "in": "{\"m\":\"{\\\"password\\\":\\\"Zq7made0up\\\\\\\\\\\",\\\"next\\\":\\\"kept\\\"}\"}",
+        "out": "{\"m\":\"{\\\"password\\\":\\\"********\\\",\\\"next\\\":\\\"kept\\\"}\"}"
+    },
+    {
+        "in": "{\"password\":\"Zq7made0up",
+        "out": "{\"password\":\"********"
+    },
+    {
+        "in": "{\"password\":\"Zq7made0up\nnext line kept",
+        "out": "{\"password\":\"********\nnext line kept"
+    },
+    {
+        "in": "{\"password\":\"\",\"next\":\"kept\"}",
+        "out": "{\"password\":\"********\",\"next\":\"kept\"}"
+    },
+    {
+        "in": "Authorization: AWS4-HMAC-SHA256 Zq7made0up",
+        "out": "Authorization: AWS4-HMAC-SHA256 ********"
+    },
+    {
+        "in": "\"Authorization\":\"Basic Zq7made0up\",\"next\":\"kept\"",
+        "out": "\"Authorization\":\"Basic ********\",\"next\":\"kept\""
+    },
+    {
+        "in": "--api-key=Zq7made0up --verbose",
+        "out": "--api-key=******** --verbose"
+    },
+    {
+        "in": "{\"stripe-api-key\": \"Zq7made0up\"}",
+        "out": "{\"stripe-api-key\": \"********\"}"
+    },
+    {
+        "in": "stripe_api_key=Zq7made0up",
+        "out": "stripe_api_key=********"
+    },
+    {
+        "in": "new_password: Zq7made0up",
+        "out": "new_password: ********"
+    },
+    {
+        "in": "password_confirm=Zq7made0up",
+        "out": "password_confirm=********"
+    },
+    {
+        "in": "GET /search?q=Zq7made0up&page=2 HTTP/1.1",
+        "out": "GET /search?q=********&page=2 HTTP/1.1"
+    },
+    {
+        "in": "/list?tab=Zq7made0up&user_id=123456789012",
+        "out": "/list?tab=********&user_id=123456789012"
+    },
+    {
+        "in": "xoxb\u002d1234567890-Zq7made0up",
+        "out": "xoxb-********"
+    },
+    {
+        "in": "::ffff:203.0.113.9 said no",
+        "out": "<ip> said no"
+    },
+    {
+        "in": "password: 'two Zq7made0up words' next",
+        "out": "password: ******** next"
+    },
+    {
+        "in": "smtp_password = \"a \\\" Zq7made0up\" next",
+        "out": "smtp_password = ******** next"
+    },
+    {
+        "in": "password: 'it\\'sZq7made0up' next",
+        "out": "password: ******** next"
+    },
+    {
+        "in": "db_password: 'cut Zq7made0up",
+        "out": "db_password: ********"
+    },
+    {
+        "in": "SELECT 'sent'::character varying",
+        "out": "SELECT 'sent'::character varying"
+    },
+    {
+        "in": "now()::date",
+        "out": "now()::date"
+    },
+    {
+        "in": "primary_key=usr_user_id",
+        "out": "primary_key=usr_user_id"
+    },
+    {
+        "in": "--key=/root/.ssh/id",
+        "out": "--key=/root/.ssh/id"
+    },
+    {
+        "in": "cache_key=abc123",
+        "out": "cache_key=abc123"
+    },
+    {
+        "in": "ssh_key_path=/root/.ssh",
+        "out": "ssh_key_path=/root/.ssh"
+    },
+    {
+        "in": "status_code=500",
+        "out": "status_code=500"
+    },
+    {
+        "in": "exit_code=1",
+        "out": "exit_code=1"
+    },
+    {
+        "in": "err_code=23505",
+        "out": "err_code=23505"
+    },
+    {
+        "in": "country_code=US",
+        "out": "country_code=US"
+    },
+    {
+        "in": "restart postfix@-.service",
+        "out": "restart postfix@-.service"
+    },
+    {
+        "in": "token_count=812",
+        "out": "token_count=812"
+    },
+    {
+        "in": "'token_type' => 'bearer'",
+        "out": "'token_type' => 'bearer'"
+    },
+    {
+        "in": "\"tokens\": 812",
+        "out": "\"tokens\": 812"
+    },
+    {
+        "in": "tokens=812",
+        "out": "tokens=812"
+    },
+    {
+        "in": "password_reset=ok",
+        "out": "password_reset=ok"
+    },
+    {
+        "in": "'password_min_length' => '8'",
+        "out": "'password_min_length' => '8'"
+    },
+    {
+        "in": "secret_type=none",
+        "out": "secret_type=none"
+    },
+    {
+        "in": "the cookie: it was missing",
+        "out": "the cookie: it was missing"
+    },
+    {
+        "in": "a sk-translations-file-for-slovak",
+        "out": "a sk-translations-file-for-slovak"
+    },
+    {
+        "in": "the backup joinery-2026-12-24-full-0123456789.tar.gz.enc",
+        "out": "the backup joinery-2026-12-24-full-0123456789.tar.gz.enc"
+    },
+    {
+        "in": "GET /page/3?page=2&user_id=17",
+        "out": "GET /page/3?page=2&user_id=17"
+    },
+    {
+        "in": "a && b || c",
+        "out": "a && b || c"
+    },
+    {
+        "in": "/profile/thing?id=42&q=…",
+        "out": "/profile/thing?id=42&q=…"
+    },
+    {
+        "in": "\"password\": null",
+        "out": "\"password\": null"
+    },
+    {
+        "in": "fw_hidden_probe_of_a_field",
+        "out": "fw_hidden_probe_of_a_field"
+    },
+    {
+        "in": "ERROR:  relation \"usr_users\" does not exist",
+        "out": "ERROR:  relation \"usr_users\" does not exist"
+    },
+    {
+        "in": "password: '' next",
+        "out": "password: '' next"
+    },
+    {
+        "in": "GET /joinery_ai/use/jm-abcd2345efgh67ij-qrst2345uvwx67yzqrst2345uvwx67yzqrst2345uvwx67yzab23/v1/models HTTP/1.1",
+        "out": "GET /joinery_ai/use/jm-abcd2345efgh67ij-********/v1/models HTTP/1.1"
+    },
+    {
+        "in": "JM-ABCD2345EFGH67IJ-QRST2345UVWX67YZQRST2345UVWX67YZQRST2345UVWX67YZAB23",
+        "out": "JM-ABCD2345EFGH67IJ-********"
+    },
+    {
+        "in": "/use/jm%2Dabcd2345efgh67ij%2Dqrst2345uvwx67yzqrst2345uvwx67yzqrst2345uvwx67yzab23/v1",
+        "out": "/use/jm%2Dabcd2345efgh67ij%2D********/v1"
+    },
+    {
+        "in": "app password jm-abcd2345efgh67ij was used",
+        "out": "app password jm-abcd2345efgh67ij was used"
+    },
+    {
+        "in": "jm-abcd2345efgh67ij-qrst2345uvwx67yzqrst2345uvwx67yzqrst2345uvwx67yzab2",
+        "out": "jm-abcd2345efgh67ij-qrst2345uvwx67yzqrst2345uvwx67yzqrst2345uvwx67yzab2"
+    },
+    {
+        "in": "jm-short-word",
+        "out": "jm-short-word"
+    }
+]

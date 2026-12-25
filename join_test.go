@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -215,5 +216,33 @@ func TestJoinStateClaimsConnection(t *testing.T) {
 		if got := joinStateClaimsConnection(raw); got != want {
 			t.Errorf("joinStateClaimsConnection(%q) = %v, want %v", raw, got, want)
 		}
+	}
+}
+
+func TestAPlainHTTPManagementNodeIsAskedOnlyAtAPrivateAddress(t *testing.T) {
+	for _, ok := range []string{
+		"https://getjoinery.com", "https://plane.example.com:8443", "https://203.0.113.9",
+		"http://10.0.0.5", "http://192.168.1.20:8080", "http://172.16.3.4", "http://127.0.0.1:9", "http://localhost:8080",
+		"http://100.101.102.103", "http://[::1]:9", "http://[fd00::5]", "http://169.254.1.1",
+	} {
+		if why := joinAddressRefusal(ok); why != "" {
+			t.Errorf("%s was refused: %s", ok, why)
+		}
+	}
+	for _, bad := range []string{
+		"http://getjoinery.com", "http://plane.example.com:8080", "http://10.0.0.5.example.com", "http://203.0.113.9",
+		"http://localhost@evil.example", "http://[2001:db8::1]", "http://[::ffff:8.8.8.8]", "http://172.32.0.1",
+		"ftp://10.0.0.5", "getjoinery.com", "",
+	} {
+		if joinAddressRefusal(bad) == "" {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+
+	// An ask the site recorded is held to it too: nothing is sent.
+	w := &JoinWatcher{cfg: &Config{}, agentVersion: "test"}
+	_, err := w.callJoin(context.Background(), "http://plane.example.com", &stagedIdentity{PublicKey: "x"}, "node", true)
+	if err == nil || !strings.Contains(err.Error(), "https://") {
+		t.Errorf("a recorded ask over http went out: %v", err)
 	}
 }

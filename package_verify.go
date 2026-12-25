@@ -18,14 +18,16 @@ import (
 // joinery-agent verify-package DIR: is this directory, as it sits on disk, a
 // package our release keys signed, and, on a machine that holds the release
 // log's keys, one the public log records? It is the check a machine with no
-// PHP (a Docker host) needs for the package fix channel
-// (specs/package_fixes_automatic.md WP6): the channel's directory carries
+// PHP (a Docker host) needs: for the package fix channel
+// (specs/package_fixes_automatic.md WP6), whose directory carries
 // ACTIVE, WITHDRAWN, CHANNEL and its RELEASE_MANIFEST, signature and
-// RELEASE_STATEMENT, and the host script asks this binary before it reads a
-// line of ACTIVE.
+// RELEASE_STATEMENT, asked before the host script reads a line of ACTIVE; and
+// for the release, themes and plugins install.sh fetches for a site.
 //
-// The rules are PackageSignature::verify()'s for a package whose manifest
-// lists its files by bare name (its root is ''), and the verdict names are
+// The rules are PackageSignature::verify()'s for a directory just unpacked:
+// a manifest that lists its files by their names in DIR (the channel, a whole
+// release), or under one folder (a plugin's: public_html/plugins/NAME/...),
+// in which case DIR's own path must end in that folder. The verdict names are
 // that verifier's, so the two answer alike: the manifest signed by a release
 // key this machine trusts (the keys compiled in, or the set a logged release
 // recorded in the agent's state directory), every file present listed with
@@ -127,7 +129,7 @@ func statementLines(body []byte) map[string]string {
 // readPackageStatement is PackageSignature::readStatement: the one statement
 // the manifest lists, which must be the file in the package, so every line
 // statementSubject leaves out is the statement being verified.
-func readPackageStatement(dir string, body []byte) ([]byte, error) {
+func readPackageStatement(tree string, body []byte) ([]byte, error) {
 	lines := statementLines(body)
 	if len(lines) == 0 {
 		return nil, fmt.Errorf("the package carries no %s", releaseStatementName)
@@ -142,7 +144,7 @@ func readPackageStatement(dir string, body []byte) ([]byte, error) {
 		}
 		hash = h
 	}
-	f, err := os.Open(filepath.Join(dir, filepath.FromSlash(first)))
+	f, err := os.Open(filepath.Join(tree, filepath.FromSlash(first)))
 	if err != nil {
 		return nil, errors.New("the listed statement is not the file in the package")
 	}
@@ -159,7 +161,9 @@ func readPackageStatement(dir string, body []byte) ([]byte, error) {
 
 // verifyPackageDir judges the package at dir against the keys c holds.
 func (c releaseTreeChecks) verifyPackageDir(dir string) packageVerdict {
-	dir = strings.TrimRight(dir, "/")
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return packageVerdict{pkgUnreadable, "there is no directory at " + dir + " to verify"}
 	}
@@ -193,8 +197,13 @@ func (c releaseTreeChecks) verifyPackageDir(dir string) packageVerdict {
 	for p := range listed {
 		paths = append(paths, p)
 	}
+	// The directory the manifest's paths start from.
+	tree := dir
 	if root := commonRoot(paths); root != "" {
-		return packageVerdict{pkgUnreadable, "the manifest describes " + root + "/; this check reads a package whose manifest lists its files by their names in " + dir}
+		tree = strings.TrimSuffix(dir, "/"+root)
+		if tree == dir || tree == "" {
+			return packageVerdict{pkgUnreadable, "the manifest describes " + root + "/, which is not where this package is: " + dir}
+		}
 	}
 
 	// The statement first, as the bundle's: its key chain may carry the
@@ -204,7 +213,7 @@ func (c releaseTreeChecks) verifyPackageDir(dir string) packageVerdict {
 	var logged *releaseLogVerdict
 	var unlogged error
 	if held.holds() {
-		doc, err := readPackageStatement(dir, body)
+		doc, err := readPackageStatement(tree, body)
 		if err == nil {
 			subject := statementSubject(body)
 			logged, err = verifyStatementRecording(doc, held, trust, func(p statementPayload) error {
@@ -228,7 +237,7 @@ func (c releaseTreeChecks) verifyPackageDir(dir string) packageVerdict {
 	if link := firstSymlink(dir); link != "" {
 		return packageVerdict{pkgExtraFile, "a symlink is present at " + link + ", which no manifest lists"}
 	}
-	checked, signer, err := verifySignedTree(dir, keys, "the package", nil)
+	checked, signer, err := verifySignedDir(tree, dir, keys, "the package", nil)
 	if err != nil {
 		var fault *treeFault
 		if errors.As(err, &fault) {

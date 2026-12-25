@@ -20,6 +20,7 @@ var secretKeys = []string{
 	"passwd",
 	"token",
 	"secret",
+	"act_code",
 	"export_key",
 	"clone_key",
 	"credentials_b64",
