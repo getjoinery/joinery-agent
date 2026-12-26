@@ -122,6 +122,15 @@ type ExecEnv struct {
 	// with no site. The publisher's word calls it and no other.
 	PutBackPublishLeftovers func(ctx context.Context) (putBack []string, leftAlone string, err error)
 
+	// BuildOwnAgent builds this agent from the agent's own source, a fresh
+	// copy of origin's main, and installs it on trial (the agent's
+	// own_build.go, which compiles as the checkout's owner and never as
+	// root). said is the job's output, line by line; installed is true when a
+	// new binary went in and this process must exit for it to start; err says
+	// which step refused. It takes nothing from a job. Nil on a machine with
+	// no site. The word build_own_agent calls it and no other.
+	BuildOwnAgent func(ctx context.Context) (said []string, installed bool, err error)
+
 	// PlaneURL is the address of the management node this machine is enrolled
 	// with, from its own identity: what a site this machine installs is told
 	// to join, so no job can name another.

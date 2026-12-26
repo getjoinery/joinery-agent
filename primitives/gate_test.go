@@ -443,6 +443,11 @@ var pinnedVocabulary = map[string]Class{
 	// number. The signing key it reads is root-only, and this is root's one
 	// reason to read it.
 	"publish_upgrade": ClassOperate,
+	// This machine builds the agent from the agent's own source and restarts
+	// into it: the road a fix in the agent takes to the publishing box when a
+	// publish is what is broken. No parameter; it does something only where
+	// the site's code folder is a git checkout (the agent's own_build.go).
+	"build_own_agent": ClassOperate,
 	// A management node, in its manager's rollout, republishes the release it
 	// runs and rolls it out to its own nodes; and says how that went as a
 	// status word, four counts and a reason word
@@ -879,6 +884,17 @@ func TestPrimitiveExecutionEnvIsExplicit(t *testing.T) {
 		// no signed manifest lists (TestOnlyScriptFileStartsProcesses says
 		// why it is not a script behind a ScriptSpec).
 		"PutBackPublishLeftovers": true,
+
+		// build_own_agent's builder: the agent compiles its own source, as
+		// the checkout's owner and never as root, and installs the result on
+		// trial (the agent's own_build.go). It takes a context and nothing
+		// from a job, and hands back lines and whether a binary went in. The
+		// widening is deliberate and is the largest a word has: what it
+		// builds is run as root. Who decides what that is does not change
+		// (whoever can push to the agent's repository, and the account that
+		// owns the checkouts, who decide what a publish compiles), and a
+		// person's click is still needed.
+		"BuildOwnAgent": true,
 
 		// decommission_held_site's gate: the host's own hold on a container,
 		// standing at least HeldSiteMinAge, with the container stopped

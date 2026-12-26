@@ -105,6 +105,11 @@ type Updater struct {
 	// whose binaries are placeholder bytes.
 	probeBinary func(path, version string) error
 
+	// swapBinary puts the new binary in place of the installed one: os.Rename
+	// when nil. A test stands its own in to look at, or stop, the moment
+	// just before.
+	swapBinary func(from, to string) error
+
 	mu                sync.Mutex
 	bundled           string
 	state             string
@@ -115,6 +120,7 @@ type Updater struct {
 	// runningPath is the file holding the binary this process runs, read to
 	// check it is the release's own. /proc/self/exe when empty; tests set it.
 	runningPath string
+	ownSum      string // sha256 of the binary this process runs, once read (runningSum)
 	failedState string // the verdict the backoff holds
 	warned      map[string]bool
 }
@@ -233,12 +239,258 @@ func (u *Updater) bakPath() string      { return u.installPath + ".bak" }
 func (u *Updater) rejectedPath() string { return u.installPath + ".rejected" }
 func (u *Updater) pendingPath() string  { return u.installPath + ".pending" }
 
-// markPendingConfirmation records, at swap time, that a version is installed but
+// rejectedBuildPath is the file beside .rejected that says WHICH builds
+// failed to keep running here: for each a version, then that binary's sha256,
+// the newest failure first (readBuildRecords). .rejected names the version of
+// the newest one. A file of its own and not more lines in .rejected, because
+// agents before 1.156.11 compare the whole of .rejected with a version: rolled
+// back to, one of them would read a longer file as no rejection, remove it,
+// and install the failed build again and again.
+func (u *Updater) rejectedBuildPath() string { return u.installPath + ".rejected.build" }
+
+// ownBuildPath is the mark that the installed binary is one this machine
+// built from its own source (own_build.go): the version, then its sha256.
+// Where that build was installed over an earlier own build that no release
+// had replaced yet, the earlier one's record follows it: that is the binary
+// that comes back if the new one does not stay.
+func (u *Updater) ownBuildPath() string { return u.installPath + ".selfbuilt" }
+
+// markPendingConfirmation records that a version is about to be installed and
 // has never been seen to work. The next process to start is the one on trial.
-func (u *Updater) markPendingConfirmation(version string) {
-	if err := os.WriteFile(u.pendingPath(), []byte(version+"\n0\n"), 0644); err != nil {
-		log.Printf("self-update: could not record pending confirmation: %v", err)
+// install() writes it BEFORE the rename: a machine that stops between the two
+// then holds a marker naming a version that is not running, which the next
+// start removes as debris, where the other order left a new binary in place
+// with no trial and no way back.
+func (u *Updater) markPendingConfirmation(version string) error {
+	return os.WriteFile(u.pendingPath(), []byte(version+"\n0\n"), 0644)
+}
+
+// runningSum is the sha256 of the binary this process runs.
+func (u *Updater) runningSum() (string, error) {
+	u.mu.Lock()
+	known := u.ownSum
+	u.mu.Unlock()
+	if known != "" {
+		return known, nil
 	}
+	path := u.runningPath
+	if path == "" {
+		path = "/proc/self/exe"
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	u.mu.Lock()
+	u.ownSum = sum
+	u.mu.Unlock()
+	return sum, nil
+}
+
+// buildRecord names one build of the agent: its version and the sha256 of
+// its binary.
+type buildRecord struct {
+	version, sum string
+}
+
+// buildRecordsMax is how many builds one record file keeps. A machine holds
+// few at once: the own builds that may still be started here, and the builds
+// that failed here and are not older than the binary running.
+const buildRecordsMax = 8
+
+// readBuildRecords reads a record file: for each build a version line, then a
+// line with its sha256 in hex, the newest record first. ok is false when the
+// file is not there or is not that.
+func readBuildRecords(path string) (records []buildRecord, ok bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines)%2 != 0 {
+		return nil, false
+	}
+	for i := 0; i < len(lines); i += 2 {
+		version, sum := strings.TrimSpace(lines[i]), strings.ToLower(strings.TrimSpace(lines[i+1]))
+		if raw, err := hex.DecodeString(sum); version == "" || err != nil || len(raw) != sha256.Size {
+			return nil, false
+		}
+		records = append(records, buildRecord{version, sum})
+	}
+	return records, true
+}
+
+// writeBuildRecords writes a record file, the newest record first, and removes
+// it when there is nothing to record.
+func writeBuildRecords(path string, records []buildRecord) error {
+	if len(records) == 0 {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if len(records) > buildRecordsMax {
+		records = records[:buildRecordsMax]
+	}
+	var b strings.Builder
+	for _, r := range records {
+		b.WriteString(r.version + "\n" + r.sum + "\n")
+	}
+	return os.WriteFile(path, []byte(b.String()), 0644)
+}
+
+// failedHere says whether the build of version whose binary hashes to sum
+// failed to keep running on this machine. Where the watchdog recorded which
+// builds of a version failed, the rejection is theirs: another build of the
+// same version (the release's, where this machine runs its own) is not held.
+// Where it recorded none, the rejection is the whole version's, as it was
+// before builds were recorded and as install_agent.sh still writes it.
+//
+// The builds are asked whatever .rejected says. .rejected names the newest
+// failure only, and a machine back on its own build after a second own build
+// failed is still holding back the release's build that failed before it.
+func (u *Updater) failedHere(version, sum string) bool {
+	records, _ := readBuildRecords(u.rejectedBuildPath())
+	recorded := false
+	for _, r := range records {
+		if r.version != version {
+			continue
+		}
+		if r.sum == sum {
+			return true
+		}
+		recorded = true
+	}
+	if recorded {
+		return false
+	}
+	data, err := os.ReadFile(u.rejectedPath())
+	return err == nil && strings.TrimSpace(string(data)) == version
+}
+
+// versionFailedHere says whether any build of version failed to keep running
+// on this machine. It is what a build of this machine's own source is asked:
+// the build that failed is the one it would make again.
+func (u *Updater) versionFailedHere(version string) bool {
+	if data, err := os.ReadFile(u.rejectedPath()); err == nil && strings.TrimSpace(string(data)) == version {
+		return true
+	}
+	records, _ := readBuildRecords(u.rejectedBuildPath())
+	for _, r := range records {
+		if r.version == version {
+			return true
+		}
+	}
+	return false
+}
+
+// forgetFailedBuildsOlderThan removes what is recorded about builds older than
+// version. An older agent is never installed, so once version is running, or
+// is what the releases have moved on to, those records can never be asked
+// about again. What is recorded about version itself and anything newer stays.
+func (u *Updater) forgetFailedBuildsOlderThan(version string) {
+	if data, err := os.ReadFile(u.rejectedPath()); err == nil && versionOlder(strings.TrimSpace(string(data)), version) {
+		os.Remove(u.rejectedPath())
+	}
+	records, ok := readBuildRecords(u.rejectedBuildPath())
+	if !ok {
+		return
+	}
+	var keep []buildRecord
+	for _, r := range records {
+		if !versionOlder(r.version, version) {
+			keep = append(keep, r)
+		}
+	}
+	if len(keep) != len(records) {
+		writeBuildRecords(u.rejectedBuildPath(), keep)
+	}
+}
+
+// forgetFailureOfThisBinary is asked by a binary that has shown it runs: a
+// record that it failed here is stale. Stale only when it is about THIS
+// binary. Where this machine built the version itself (own_build.go) the
+// release's build of the same version is another binary, and the record that
+// it failed here has to outlive this one being healthy, or it is tried again
+// every minute. A hash that cannot be read keeps the records: each is asked
+// about only when that same build is on offer again.
+func (u *Updater) forgetFailureOfThisBinary() {
+	records, _ := readBuildRecords(u.rejectedBuildPath())
+	own, ownErr, asked := "", error(nil), false
+	var keep []buildRecord
+	others := false
+	for _, r := range records {
+		if r.version == u.running {
+			if !asked {
+				own, ownErr = u.runningSum()
+				asked = true
+			}
+			if ownErr == nil && r.sum == own {
+				continue
+			}
+			others = true
+		}
+		keep = append(keep, r)
+	}
+	if len(keep) != len(records) {
+		writeBuildRecords(u.rejectedBuildPath(), keep)
+	}
+	if others {
+		return
+	}
+	if data, err := os.ReadFile(u.rejectedPath()); err == nil && strings.TrimSpace(string(data)) == u.running {
+		os.Remove(u.rejectedPath())
+	}
+}
+
+// ownBuildMarked is the sha256 on the own-build mark while this process IS a
+// marked build, and "" otherwise. A mark that is out of date is removed on
+// the way: one that names no binary running here is left from builds that
+// were rolled back or never swapped in, or from the day the release's build
+// replaced this machine's own.
+//
+// The mark may hold two records (InstallOwnBuild): the newest own build, and
+// the own build it was installed over. The second is what keeps the earlier
+// build marked when the newer one does not stay.
+func (u *Updater) ownBuildMarked() string {
+	records, ok := readBuildRecords(u.ownBuildPath())
+	if !ok {
+		if _, err := os.Lstat(u.ownBuildPath()); err == nil {
+			os.Remove(u.ownBuildPath()) // not a mark anyone wrote whole
+		}
+		return ""
+	}
+	// A build the mark names is installed and waiting for its first start
+	// (the job that built it holds the job lock until this process has
+	// exited, so this is belt and braces): the mark is that build's, and
+	// this process, on its way out, is asked nothing.
+	if pending, _, ok := u.pendingVersionAttempts(); ok && pending != u.running {
+		for _, r := range records {
+			if r.version == pending {
+				return ""
+			}
+		}
+	}
+	for _, r := range records {
+		if r.version != u.running {
+			continue
+		}
+		own, err := u.runningSum()
+		if err != nil {
+			return "" // cannot tell: the mark waits for a check that can
+		}
+		if own == r.sum {
+			return r.sum
+		}
+	}
+	os.Remove(u.ownBuildPath())
+	return ""
 }
 
 // CheckFailedBoot is the update watchdog, and it runs before anything else can
@@ -289,8 +541,14 @@ func (u *Updater) CheckFailedBoot() bool {
 	}
 
 	log.Printf("=== Self-update watchdog === v%s was installed and did not reach a healthy start; rolling back", u.running)
+	// The binary first, the marker after: a machine that stops between the
+	// two starts the old binary beside a marker it removes as debris (or,
+	// where the old binary has this same version, takes for a second failed
+	// start and finds nothing to put back). The other order left the failed
+	// binary in place with no trial.
+	restored := u.RestoreBackupBinary()
 	os.Remove(u.pendingPath())
-	return u.RestoreBackupBinary()
+	return restored
 }
 
 // ConfirmHealthy is called by StartTrial: at once for a version not on trial,
@@ -307,9 +565,8 @@ func (u *Updater) ConfirmHealthy() {
 	if err := os.Remove(u.bakPath()); err == nil {
 		log.Printf("self-update: confirmed healthy on v%s — removed previous binary backup", u.running)
 	}
-	if data, err := os.ReadFile(u.rejectedPath()); err == nil && strings.TrimSpace(string(data)) == u.running {
-		os.Remove(u.rejectedPath())
-	}
+	u.forgetFailedBuildsOlderThan(u.running)
+	u.forgetFailureOfThisBinary()
 }
 
 // trialUptime is how long a version a self-update installed must keep running
@@ -418,6 +675,28 @@ func (u *Updater) RestoreBackupBinary() bool {
 	if err := os.WriteFile(u.rejectedPath(), []byte(u.running+"\n"), 0644); err != nil {
 		log.Printf("self-update fallback: could not record rejected version: %v", err)
 	}
+	// Which build of it, too: this process is the one that failed. Without a
+	// hash the rejection is the whole version's, as it always was, so no
+	// record of a build of this version may stay to say otherwise. Records of
+	// other versions stay: the binary that comes back may be holding one of
+	// those builds back, and a failure after it must not make it forget.
+	earlier, _ := readBuildRecords(u.rejectedBuildPath())
+	sum, sumErr := u.runningSum()
+	var failed []buildRecord
+	if sumErr != nil {
+		log.Printf("self-update fallback: could not read this binary to record which build failed: %v", sumErr)
+	} else {
+		failed = append(failed, buildRecord{u.running, sum})
+	}
+	for _, r := range earlier {
+		if r.version == u.running && (sumErr != nil || r.sum == sum) {
+			continue
+		}
+		failed = append(failed, r)
+	}
+	if err := writeBuildRecords(u.rejectedBuildPath(), failed); err != nil {
+		log.Printf("self-update fallback: could not record which build failed: %v", err)
+	}
 	if err := os.Rename(u.bakPath(), u.installPath); err != nil {
 		log.Printf("self-update fallback: could not restore previous binary: %v", err)
 		return false
@@ -453,7 +732,23 @@ func (u *Updater) CheckAndApply() bool {
 		return false
 	}
 
-	if m.Version == "" || m.Version == u.running {
+	// A binary this machine built from its own source gives way to the
+	// release's build of the same version (ownBuildGivesWay): everything
+	// below then treats that build as any update on offer.
+	givesWay := false
+	if m.Version != "" && !u.OnTrial() {
+		// Asked on every check, whatever is on offer, so a mark that is out
+		// of date does not wait for a release of its own version to go. Not
+		// asked of a binary still on trial: the release's build, swapped in
+		// over this machine's own, is "another binary than the mark" from its
+		// first check, and if it then died the own build would come back with
+		// no mark, call itself current, and tell nobody that the release's
+		// build had failed here. A mark is judged by a binary that has kept
+		// running.
+		marked := u.ownBuildMarked()
+		givesWay = m.Version == u.running && u.ownBuildGivesWay(m, marked)
+	}
+	if m.Version == "" || (m.Version == u.running && !givesWay) {
 		u.setState(m.Version, updateStateCurrent)
 		if m.Version != "" {
 			u.recordRunningTrust(raw, m)
@@ -478,17 +773,18 @@ func (u *Updater) CheckAndApply() bool {
 		return false
 	}
 
-	// A version that failed to boot is never reinstalled; a new release
-	// supersedes the rejection.
-	if data, err := os.ReadFile(u.rejectedPath()); err == nil {
-		rejected := strings.TrimSpace(string(data))
-		if rejected == m.Version {
-			u.setState(m.Version, updateStateRejected)
+	// A build that failed to keep running here is never reinstalled; a newer
+	// release supersedes what is recorded about older ones (failedHere).
+	if u.failedHere(m.Version, strings.ToLower(m.Binaries[u.platform].Sha256)) {
+		u.setState(m.Version, updateStateRejected)
+		if givesWay {
+			u.warnOnce("rejected-"+m.Version, "self-update: the release's build of v%s previously failed to initialise here — holding at this machine's own build of v%s until a release ships another agent", m.Version, u.running)
+		} else {
 			u.warnOnce("rejected-"+m.Version, "self-update: v%s previously failed to initialise here — holding at v%s until a newer release ships", m.Version, u.running)
-			return false
 		}
-		os.Remove(u.rejectedPath())
+		return false
 	}
+	u.forgetFailedBuildsOlderThan(m.Version)
 
 	// A machine that holds the keys to check the public log asks for the
 	// release's statement too; one that does not never asks, and updates on
@@ -623,17 +919,129 @@ func (u *Updater) CheckAndApply() bool {
 		return false
 	}
 
-	// On trial from here until a process running it reaches ConfirmHealthy. If
-	// none ever does, the watchdog on a later start puts the old binary back.
-	u.markPendingConfirmation(m.Version)
+	// On trial from here (install() wrote the marker before the swap) until a
+	// process running it reaches ConfirmHealthy. If none ever does, the
+	// watchdog on a later start puts the old binary back.
 
 	if u.convergeService != nil {
 		u.convergeService(u.distDir)
 	}
 
 	u.setState(m.Version, updateStatePending)
-	log.Printf("=== Self-update === installed v%s (was v%s); exiting for supervisor restart", m.Version, u.running)
+	if givesWay {
+		log.Printf("=== Self-update === installed the release's build of v%s in place of this machine's own build; exiting for supervisor restart", m.Version)
+	} else {
+		log.Printf("=== Self-update === installed v%s (was v%s); exiting for supervisor restart", m.Version, u.running)
+	}
 	return true
+}
+
+// ownBuildGivesWay reports whether the release on offer, which carries the
+// version this process runs, is to be installed over it: this process is the
+// build this machine made for itself (marked is its hash, ownBuildMarked) and
+// the release's binary for this platform is another.
+//
+// Without it the machine keeps its own build for ever. CheckAndApply stops at
+// 'the version on offer is the one running', and recordRunningTrust stops at
+// a running binary that is not the release's byte for byte, so the keys a
+// release changes are never recorded here and the script check, which reads
+// that record, would in time refuse the release's own scripts. The bytes
+// differ exactly then: a release whose keys changed bakes other keys in.
+//
+// The same bytes end the question: the mark goes, and the caller records the
+// release's trusted set for the running binary as for any other.
+func (u *Updater) ownBuildGivesWay(m distManifest, marked string) bool {
+	if marked == "" {
+		return false
+	}
+	entry, ok := m.Binaries[u.platform]
+	if !ok {
+		return false
+	}
+	offered := strings.ToLower(entry.Sha256)
+	if raw, err := hex.DecodeString(offered); err != nil || len(raw) != sha256.Size {
+		return false
+	}
+	if offered == marked {
+		os.Remove(u.ownBuildPath())
+		log.Printf("self-update: the release's build of v%s is this machine's own build, byte for byte", m.Version)
+		return false
+	}
+	return true
+}
+
+// OwnBuildWanted answers, before anything is compiled, whether a build of
+// this machine's own source at version is to be installed (own_build.go).
+// already is true when version is the one running, which is an answer and not
+// a refusal. The rules are CheckAndApply's own: never an older agent, never
+// one that failed to start here, never over a binary still on trial. The
+// trial is asked last, so a second press with nothing new still hears
+// 'already'.
+func (u *Updater) OwnBuildWanted(version string) (already bool, err error) {
+	if u.installPath == "" {
+		return false, errors.New("this agent cannot tell where its own binary is installed")
+	}
+	if version == u.running {
+		return true, nil
+	}
+	if versionOlder(version, u.running) {
+		return false, fmt.Errorf("the source is v%s, older than v%s running here; an older agent is never installed", version, u.running)
+	}
+	if u.versionFailedHere(version) {
+		return false, fmt.Errorf("v%s did not keep running here and was rolled back; fix it and give it a higher version in main.go before it is tried again", version)
+	}
+	if u.OnTrial() {
+		return false, fmt.Errorf("v%s was installed less than %s ago and is still on trial; try again once it has run that long", u.running, trialUptime)
+	}
+	return false, nil
+}
+
+// InstallOwnBuild installs a binary this machine compiled from its own source
+// (own_build.go), the way a release's is installed: probed, the running one
+// kept as .bak, on trial until it has run trialUptime, rolled back by the
+// watchdog when it does not. The caller exits afterwards so the supervisor
+// starts it.
+//
+// The mark goes down first. Written after the swap, a machine that stopped
+// between the two would run its own build with nothing to say so, and it
+// would never give way to the release's. Written first, the worst a stop
+// leaves is a record naming a version that is not running, which goes with
+// the mark.
+func (u *Updater) InstallOwnBuild(binary []byte, version string) error {
+	if already, err := u.OwnBuildWanted(version); err != nil {
+		return err
+	} else if already {
+		return fmt.Errorf("v%s is already running here", version)
+	}
+	sum := sha256.Sum256(binary)
+	// The running binary may itself be an own build still waiting for its
+	// release. Its record stays in the mark, after the new build's, so that
+	// it is still this machine's own build if it comes back: the new one
+	// rolled back by the watchdog, or the machine stopped before the swap.
+	// Where the install does not happen at all, the mark is put back as it
+	// was.
+	mark := []buildRecord{{version, hex.EncodeToString(sum[:])}}
+	if running := u.ownBuildMarked(); running != "" {
+		mark = append(mark, buildRecord{u.running, running})
+	}
+	was, wasErr := os.ReadFile(u.ownBuildPath())
+	if err := writeBuildRecords(u.ownBuildPath(), mark); err != nil {
+		return fmt.Errorf("record that v%s is this machine's own build: %w", version, err)
+	}
+	if err := u.install(binary, version); err != nil {
+		if wasErr == nil {
+			os.WriteFile(u.ownBuildPath(), was, 0644)
+		} else {
+			os.Remove(u.ownBuildPath())
+		}
+		return err
+	}
+	// What is recorded about builds that failed here stays, unlike at a
+	// release's install: the binary running now comes back if this build does
+	// not keep running, and may be holding one of them back. The records go
+	// at the healthy start that shows they are older (ConfirmHealthy).
+	u.setState(version, updateStatePending)
+	return nil
 }
 
 // recordRunningTrust records the trusted set of the release this agent is
@@ -833,8 +1241,21 @@ func (u *Updater) install(binary []byte, version string) error {
 		return fmt.Errorf("write backup binary: %w", err)
 	}
 
-	if err := os.Rename(tmpPath, u.installPath); err != nil {
+	// On trial before it is in place (markPendingConfirmation). An install
+	// that cannot say so does not happen: a binary with no marker has no
+	// watchdog and no way back.
+	if err := u.markPendingConfirmation(version); err != nil {
 		os.Remove(u.bakPath())
+		return fmt.Errorf("record that v%s is on trial: %w", version, err)
+	}
+
+	swap := u.swapBinary
+	if swap == nil {
+		swap = os.Rename
+	}
+	if err := swap(tmpPath, u.installPath); err != nil {
+		os.Remove(u.bakPath())
+		os.Remove(u.pendingPath())
 		return fmt.Errorf("rename new binary into place: %w", err)
 	}
 	return nil

@@ -57,9 +57,10 @@ import (
 // gitProgram is git by its full path: the agent's PATH is never searched.
 const gitProgram = "/usr/bin/git"
 
-// gitMayRun is every git subcommand this file starts. The runner refuses any
-// other, and publish_leftovers_test.go pins the list.
-var gitMayRun = []string{"status", "ls-tree", "restore", "rm", "clean"}
+// gitMayRun is every git subcommand the agent starts: the first five here,
+// the last three in own_build.go. The runner refuses any other, and
+// publish_leftovers_test.go pins the list.
+var gitMayRun = []string{"status", "ls-tree", "restore", "rm", "clean", "remote", "clone", "rev-parse"}
 
 const (
 	// One limit for the whole put-back: a status of the site tree is seconds.

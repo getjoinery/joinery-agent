@@ -126,6 +126,12 @@ sudo bash joinery-agent-installer.sh --verbose
 
 The installer auto-detects upgrade vs fresh install. On upgrade it stops the service, swaps the binary, restarts, and rolls back automatically if the service fails to start within 2 seconds.
 
+### A publishing box updates its own agent
+
+A box whose site is a git checkout (the publishing box, a development box) can build the agent from the agent's own source and restart into it, with no release: the word `build_own_agent`, which the Upgrades page offers as **Update agent** and which a publish there queues ahead of itself. It takes a fresh copy of `main` from where the agent's source checkout was cloned from, compiles it as the account that owns the site's checkout with the publisher's own recipe, and installs it on trial like any update (`own_build.go`). The source checkout is `joinery-agent` in that account's home, or the folder `AGENT_SOURCE_DIR` names in `/etc/joinery-agent/joinery-agent.env`. A build with the version already running answers "already vX": an agent change needs a higher version in `main.go`.
+
+A binary built this way carries a mark, `joinery-agent.selfbuilt`, beside it. When the next release carries that version, its build replaces this one through the ordinary checks and the mark goes, so the box ends on the logged, signed agent every other machine has. Where the box builds again before any release (the first fix was not enough), the mark names the earlier build after the new one, so the earlier build is still marked if the new one is rolled back.
+
 ## Configuration Reference
 
 Database credentials are read automatically from `Globalvars_site.php`. Environment variables override the auto-detected values.
@@ -140,6 +146,7 @@ Database credentials are read automatically from `Globalvars_site.php`. Environm
 | `DB_PASSWORD` | _(from Globalvars)_ | Database password (override) |
 | `HEARTBEAT_INTERVAL` | `30s` | Heartbeat update interval |
 | `AGENT_NAME` | `joinery-agent` | Agent identifier (shown in admin UI) |
+| `AGENT_SOURCE_DIR` | `joinery-agent` in the home of the account that owns the site's checkout | The agent's source checkout, for `build_own_agent`. Read from the env file only, which must be root's own |
 
 ## Safety Features
 
@@ -151,9 +158,13 @@ Database credentials are read automatically from `Globalvars_site.php`. Environm
 
 4. **Scripts are verified before they run**: a script primitive checks the file against the signed release manifest, using the release key compiled into this binary. A machine with nothing to verify against refuses rather than running unverified. A script loads more of the site's code, so before root runs one the agent also asks root's copy of the host converger whether the web server's account can change that code (`--check-tree`), and refuses when it can. The publisher's word does one thing before its script is checked: on a source checkout it runs `git` to put back the files a publish that stopped part way left changed (`publish_leftovers.go`), as the account that owns the checkout and never as root, and only when those files are all that differs from the last commit.
 
-5. **Single-threaded execution**: one job at a time, under a lock the self-update, bundle sync and manifest healer also take — so nothing swaps the binary or its scripts out from under a running job.
+5. **An agent the machine builds for itself is held to the same rules**: `build_own_agent` takes no parameter, so a job can name no folder, commit or address. Root never compiles and never runs `git`: both run as the account that owns the site's checkout, by full path, with a fixed environment, and root takes only the finished file, as that account's plain file. What is built is decided by who can push to the agent's repository and by that account, which is who decides what a publish compiles. The address of origin is never shown. The new binary must answer `--version`, is on trial for three minutes with the old one kept, and is rolled back by the watchdog when it does not keep running; a version that was rolled back is not built again, and a publish on that box refuses to ship it.
 
-6. **A result is kept until it is delivered, and a job is never run twice**: the agent writes each result to `/etc/joinery-agent/outbox` before posting it, keeps it until the management node takes it or refuses it for good (a 4xx other than a rate limit or a refusal for the node's clock), and delivers what it kept before it claims anything. After an hour undelivered a result is sent as its outcome alone; after a day it is dropped and the log says so. A `take_node_id` result whose post failed is dropped at once, with the identity it staged. Its claim says `idle` (not while a unit a primitive started, such as the data root move, still runs), and the management node fails as lost any job it still has running for the node — a restart mid-job frees the node's queue at the next poll instead of after the job's budget. A job lost any way (idle, budget, an operator) is never handed out again; a result that arrives later replaces `lost`.
+6. **A failed start is remembered for the build, and a swap is on trial before it happens**: the watchdog records which binary failed (`.rejected.build` beside `.rejected`), so another build of the same version is not held by it and the one that failed is not tried again. The record keeps every build that failed and is not older than the agent running, the newest first, so a later failure does not make the machine forget an earlier one. The on-trial marker is written before the new binary is renamed into place, so a machine that stops between the two never runs a new binary with no way back.
+
+7. **Single-threaded execution**: one job at a time, under a lock the self-update, bundle sync and manifest healer also take — so nothing swaps the binary or its scripts out from under a running job.
+
+8. **A result is kept until it is delivered, and a job is never run twice**: the agent writes each result to `/etc/joinery-agent/outbox` before posting it, keeps it until the management node takes it or refuses it for good (a 4xx other than a rate limit or a refusal for the node's clock), and delivers what it kept before it claims anything. After an hour undelivered a result is sent as its outcome alone; after a day it is dropped and the log says so. A `take_node_id` result whose post failed is dropped at once, with the identity it staged. Its claim says `idle` (not while a unit a primitive started, such as the data root move, still runs), and the management node fails as lost any job it still has running for the node — a restart mid-job frees the node's queue at the next poll instead of after the job's budget. A job lost any way (idle, budget, an operator) is never handed out again; a result that arrives later replaces `lost`.
 
 ## File Structure
 
@@ -171,6 +182,8 @@ joinery-agent/
   stagedwatch.go   Finishing a CLI join once the management node approves
   identity.go      This node's Ed25519 identity
   update.go        Signed self-update, with a watchdog rollback
+  own_build.go     A source checkout builds and installs its own agent (build_own_agent)
+  publish_leftovers.go  Putting back what a stopped publish left in a source checkout
   releaselog.go    Is a new binary's release in Sigstore's public log
   bundle.go        The support bundle, for a machine with no site tree
   bundle_cli.go    Installing a support bundle from a file (the release's own, at install)

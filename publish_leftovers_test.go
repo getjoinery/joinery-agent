@@ -405,9 +405,10 @@ func TestWhatOnlyAPublishWrites(t *testing.T) {
 // The subcommands are the security boundary of this file: the list is pinned,
 // the runner refuses any other, and every call in the source names one.
 func TestTheGitCommandsThisFileStarts(t *testing.T) {
+	// The last three are own_build.go's (TestTheProgramsTheOwnBuildStarts).
 	want := []string{"status", "ls-tree", "restore", "rm", "clean"}
-	if !reflect.DeepEqual(gitMayRun, want) {
-		t.Fatalf("gitMayRun is %v, want %v. Adding one is a change to what root's agent starts: review it", gitMayRun, want)
+	if all := append(append([]string{}, want...), "remote", "clone", "rev-parse"); !reflect.DeepEqual(gitMayRun, all) {
+		t.Fatalf("gitMayRun is %v, want %v. Adding one is a change to what root's agent starts: review it", gitMayRun, all)
 	}
 
 	c := newLeftoverCheckout(t)

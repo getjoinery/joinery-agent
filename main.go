@@ -24,7 +24,7 @@ import (
 // must stay ABOVE 1.1.0 forever - install_agent.sh's downgrade guard sorts
 // with sort -V and refuses to replace a "newer" binary, so anything below
 // 1.1.0 strands those agents permanently.
-var version = "1.156.10"
+var version = "1.156.11"
 
 // How often the idle loop looks at the shipped agent_dist manifest. Update
 // checks never run while a job is executing.
@@ -323,6 +323,11 @@ func execEnvFor(cfg *Config, db *DB) *primitives.ExecEnv {
 		// way left in the checkout (publish_leftovers.go). Takes nothing from
 		// a job.
 		PutBackPublishLeftovers: publishLeftoversPutter(cfg.SiteRoot),
+
+		// How build_own_agent builds this agent from its own source and
+		// installs it (own_build.go). Takes nothing from a job. The updater
+		// is asked for when the word runs: this env is built before it is.
+		BuildOwnAgent: ownBuilder(cfg.SiteRoot, func() *Updater { return activeUpdater }),
 
 		// The support bundle, for a machine with no site tree to verify
 		// against. Set unconditionally on a siteless machine, before any bundle
