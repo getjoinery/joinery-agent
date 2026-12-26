@@ -112,6 +112,16 @@ type ExecEnv struct {
 	// site_install installs a site from that tree and nothing else.
 	FetchRelease func(ctx context.Context, version string) (root string, verifier ManifestVerifier, cleanup func(), err error)
 
+	// PutBackPublishLeftovers puts back, in this machine's source checkout,
+	// the files a publish that stopped part way left changed, when they are
+	// all that differs from the last commit (the agent's publish_leftovers.go,
+	// which runs git as the checkout's owner). putBack names what was put
+	// back; leftAlone says why changes that are there were left as they are;
+	// err is set when a put-back was begun and the checkout still differs, and
+	// the publish must not run. It takes nothing from a job. Nil on a machine
+	// with no site. The publisher's word calls it and no other.
+	PutBackPublishLeftovers func(ctx context.Context) (putBack []string, leftAlone string, err error)
+
 	// PlaneURL is the address of the management node this machine is enrolled
 	// with, from its own identity: what a site this machine installs is told
 	// to join, so no job can name another.

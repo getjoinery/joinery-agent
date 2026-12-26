@@ -48,6 +48,11 @@ func init() {
 			// The publisher signs its own next release, so an edit to it
 			// would otherwise need a publish from a shell (signed_copy.go).
 			KeepSignedCopy: true,
+			// A publish that stopped after writing VERSION leaves a checkout
+			// that takes no commit, the fix for what stopped it included. The
+			// publisher that runs is the last release's, so the agent puts the
+			// file back before it starts (the agent's publish_leftovers.go).
+			PutsBackPublishLeftovers: true,
 		},
 		// A publish gates on the deploy-tier tests, cross-compiles the agent
 		// for two architectures when its source moved, builds the relay

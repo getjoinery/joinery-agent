@@ -77,6 +77,14 @@ type ScriptSpec struct {
 	// go on answering between a commit and the publish that signs it.
 	KeepSignedCopy bool
 
+	// PutsBackPublishLeftovers: before the script is chosen and checked, put
+	// back what a publish that stopped part way left in this machine's source
+	// checkout (ExecEnv.PutBackPublishLeftovers). The publisher sets it, and
+	// nothing else: a checkout with VERSION still written takes no commit, and
+	// the publisher that runs is the last release's, which cannot be taught
+	// to put it back until a release has been published.
+	PutsBackPublishLeftovers bool
+
 	// SignedCopyWith names the files the script reads or sources from its own
 	// tree, tree-relative. Each is verified with the script before every run, on
 	// every machine, and one that fails is the script failing (verifyScript).
@@ -187,7 +195,7 @@ func (s *ScriptSpec) outputCap() int {
 
 // runScriptPrimitive verifies the script against the signed release manifest,
 // then runs it with an explicit argv.
-func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params Params) (map[string]interface{}, error) {
+func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params Params) (result map[string]interface{}, err error) {
 	if env == nil {
 		return nil, refusedf("primitive %q has no execution environment", p.Name)
 	}
@@ -221,6 +229,29 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 	}
 	if verifier == nil {
 		return nil, refusedf("primitive %q cannot run: this agent has no manifest verifier, so it cannot prove the script it would execute as root is the one the publisher shipped", p.Name)
+	}
+
+	// Before the script is chosen and checked, so that what is checked is the
+	// tree the script runs in.
+	leftovers := ""
+	// What was done to the checkout is said whatever comes next. A refusal
+	// further down (a script that does not verify, a tree root may not run)
+	// ends with it, after a space: the plane reads a file's name out of a
+	// refusal up to the next space (NodeMonitorHealth::refused_path).
+	defer func() {
+		if refusal, ok := err.(*RefusalError); ok && leftovers != "" {
+			err = &RefusalError{Reason: refusal.Reason + " (" + strings.TrimSuffix(leftovers, ".") + ")"}
+		}
+	}()
+	if p.Script.PutsBackPublishLeftovers && p.Script.Release == nil && root == env.SiteRoot && env.PutBackPublishLeftovers != nil {
+		note, noteErr := publishLeftoversNote(ctx, env)
+		if noteErr != nil {
+			return nil, refusedf("primitive %q refused: %v. Nothing was run", p.Name, noteErr)
+		}
+		if note != "" {
+			log.Printf("primitive %s: %s", p.Name, note)
+		}
+		leftovers = note
 	}
 
 	scriptPath := filepath.Join(root, filepath.FromSlash(p.Script.ScriptPath))
@@ -399,7 +430,11 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 		text = "Ran the signed copy of " + p.Script.ScriptPath + ", because the file on disk has been edited since it was signed (" +
 			ranSignedCopy + "). The release this builds carries the edited file, which runs from the next publish on.\n\n" + text
 	}
-	result := map[string]interface{}{
+	if leftovers != "" && (p.Script.Keep == nil || p.Script.Keep.Answer == nil) {
+		// Not in front of an answer that is one JSON object: it is in the log.
+		text = leftovers + "\n\n" + text
+	}
+	result = map[string]interface{}{
 		"output":       text,
 		"output_bytes": out.Len(),
 	}
@@ -413,6 +448,27 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 		return result, fmt.Errorf("%s exited with an error: %w", p.Script.ScriptPath, runErr)
 	}
 	return result, nil
+}
+
+// publishLeftoversNote asks the agent to put back what a publish that stopped
+// part way left in the checkout, and says in a line what came of it: "" when
+// the checkout held no change. An error is a put-back that was begun and left
+// the checkout still changed.
+func publishLeftoversNote(ctx context.Context, env *ExecEnv) (string, error) {
+	putBack, leftAlone, err := env.PutBackPublishLeftovers(ctx)
+	if err != nil {
+		if len(putBack) > 0 {
+			return "", fmt.Errorf("%v (put back before that: %s)", err, strings.Join(putBack, ", "))
+		}
+		return "", err
+	}
+	switch {
+	case len(putBack) > 0:
+		return "Put back what a publish that stopped part way left changed in the checkout: " + strings.Join(putBack, ", ") + ".", nil
+	case leftAlone != "":
+		return "The checkout was left as it is: " + leftAlone + ".", nil
+	}
+	return "", nil
 }
 
 // hostConverger is root's own copy of the host converger, outside every site's

@@ -24,7 +24,7 @@ import (
 // must stay ABOVE 1.1.0 forever - install_agent.sh's downgrade guard sorts
 // with sort -V and refuses to replace a "newer" binary, so anything below
 // 1.1.0 strands those agents permanently.
-var version = "1.156.9"
+var version = "1.156.10"
 
 // How often the idle loop looks at the shipped agent_dist manifest. Update
 // checks never run while a job is executing.
@@ -318,6 +318,11 @@ func execEnvFor(cfg *Config, db *DB) *primitives.ExecEnv {
 		// management node the new site is told to join: this machine's own.
 		FetchRelease: releaseFetcher(cfg),
 		PlaneURL:     identityPlaneURL,
+
+		// How the publisher's word puts back what a publish that stopped part
+		// way left in the checkout (publish_leftovers.go). Takes nothing from
+		// a job.
+		PutBackPublishLeftovers: publishLeftoversPutter(cfg.SiteRoot),
 
 		// The support bundle, for a machine with no site tree to verify
 		// against. Set unconditionally on a siteless machine, before any bundle

@@ -658,6 +658,15 @@ func packageSourceFiles(t *testing.T) []string {
 // so those are caught at the CALL site rather than the import site: syscall
 // itself is legitimately imported here for statfs and for the policy file's
 // ownership check, and banning the package would ban those too.
+//
+// AN EXCEPTION, outside this package: the agent's publish_leftovers.go starts
+// git, which no manifest lists, to put back what a publish that stopped part
+// way left in the checkout. It cannot be a script behind a ScriptSpec, because
+// it exists for the box whose tree cannot be repaired: nothing there that
+// could do it is signed, and the publisher that runs is the last release's.
+// It reaches this package as ExecEnv.PutBackPublishLeftovers, which takes a
+// context and nothing from a job; git runs as the checkout's owner, never as
+// root; and its own test pins every subcommand it may start.
 func TestOnlyScriptFileStartsProcesses(t *testing.T) {
 	const allowed = "script.go"
 
@@ -860,6 +869,16 @@ func TestPrimitiveExecutionEnvIsExplicit(t *testing.T) {
 		// approval after a switch-over (specs/site_copy.md WP14). Host posture
 		// only, like VictimCeremony.
 		"MovedSiteProof": true,
+
+		// publish_upgrade's put-back: the agent runs git, as the checkout's
+		// owner and never as root, to put back the files a publish that
+		// stopped part way left changed, when they are all that differs from
+		// the last commit (the agent's publish_leftovers.go). It takes a
+		// context and nothing from a job, and hands back names and a reason.
+		// The widening is deliberate: git is a program of the machine, which
+		// no signed manifest lists (TestOnlyScriptFileStartsProcesses says
+		// why it is not a script behind a ScriptSpec).
+		"PutBackPublishLeftovers": true,
 
 		// decommission_held_site's gate: the host's own hold on a container,
 		// standing at least HeldSiteMinAge, with the container stopped
