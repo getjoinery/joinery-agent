@@ -260,6 +260,14 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 		return nil, refusedf("primitive %q refused: %v", p.Name, err)
 	}
 
+	// The script is the publisher's, and most of them load more of the site's
+	// tree once they run. See siteTreeRefusal.
+	if root == env.SiteRoot && !p.Script.AsSiteUser && len(p.Script.SignedCopyWith) == 0 {
+		if why := siteTreeRefusal(ctx, root); why != "" {
+			return nil, refusedf("primitive %q refused: %s. Root runs nothing of this site until a person has settled it (docs/deploy_and_upgrade.md, 'A site whose code the web server could write')", p.Name, why)
+		}
+	}
+
 	argv, err := resolveArgv(ctx, env, p, params)
 	if err != nil {
 		return nil, err
@@ -405,6 +413,59 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 		return result, fmt.Errorf("%s exited with an error: %w", p.Script.ScriptPath, runErr)
 	}
 	return result, nil
+}
+
+// hostConverger is root's own copy of the host converger, outside every site's
+// tree (install_host_converger.sh).
+const hostConverger = "/usr/local/sbin/joinery-host-converger"
+
+// treeAnswerer is the program siteTreeRefusal asks. Empty, for the tests that
+// run scripts of a tree of their own, asks nothing.
+var treeAnswerer = hostConverger
+
+// SetTreeAnswererForTests redirects the question. Test-only.
+func SetTreeAnswererForTests(path string) func() {
+	prev := treeAnswerer
+	treeAnswerer = path
+	return func() { treeAnswerer = prev }
+}
+
+// siteTreeRefusal is why root may not run the code of the site at root, or ""
+// when it may.
+//
+// verifyScript speaks for the script alone. A script of the platform loads
+// classes, helpers and libraries from the tree around it, and in a tree the web
+// server's account can write those are the web server's words, run as root. The
+// host converger already answers whether a tree is such a one
+// (_plugin_installers_start.sh --check-tree) and runs nothing of it; this asks
+// the same program, so there is one answer. A script whose every file is
+// verified (SignedCopyWith) needs no answer, so the host report goes on telling
+// the management node about a site that is refused.
+//
+// "" as well where there is no converger, or one from before it could be asked:
+// the site's next tick brings it up to its release.
+func siteTreeRefusal(ctx context.Context, root string) string {
+	if treeAnswerer == "" || (treeAnswerer == hostConverger && os.Geteuid() != 0) {
+		return ""
+	}
+	program, err := os.ReadFile(treeAnswerer)
+	if err != nil || !bytes.Contains(program, []byte("--check-tree)")) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	said, err := exec.CommandContext(ctx, "/bin/bash", treeAnswerer, "--check-tree", filepath.Base(root), root).CombinedOutput()
+	if err == nil {
+		return ""
+	}
+	why := strings.TrimSpace(strings.ToValidUTF8(string(said), "?"))
+	if len(why) > 500 {
+		why = strings.ToValidUTF8(why[:500], "")
+	}
+	if why == "" {
+		why = "the host converger did not say whether root may run this site's code (" + err.Error() + ")"
+	}
+	return why
 }
 
 // verifyScript checks a script, and every file it names in SignedCopyWith,

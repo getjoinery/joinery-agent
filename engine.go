@@ -20,8 +20,10 @@ import (
 // agent_engine_rule_test fails when the helper moves on and this does not.
 // 1.4 changed no rule: the helper drops INVOCATION_ID so a container a unit
 // starts outlives the unit, and the agent itself starts no container (it
-// only copies into one, podman cp).
-const siteEngineRule = "1.4"
+// only copies into one, podman cp). 1.5 changed no rule: site_code_refusal is
+// a question the host's tools ask, and the agent asks its own
+// (primitives/script.go, siteTreeRefusal).
+const siteEngineRule = "1.5"
 
 var (
 	siteEngineCurrent = "/usr/local/lib/joinery-site-engine/current"

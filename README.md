@@ -149,7 +149,7 @@ Database credentials are read automatically from `Globalvars_site.php`. Environm
 
 3. **A root-owned policy**: which classes of operation this machine accepts is a file only root can write, on the machine itself. Destructive operations additionally need an approval the node issues and verifies itself, answered by a human on that node's own site.
 
-4. **Scripts are verified before they run**: a script primitive checks the file against the signed release manifest, using the release key compiled into this binary. A machine with nothing to verify against refuses rather than running unverified.
+4. **Scripts are verified before they run**: a script primitive checks the file against the signed release manifest, using the release key compiled into this binary. A machine with nothing to verify against refuses rather than running unverified. A script loads more of the site's code, so before root runs one the agent also asks root's copy of the host converger whether the web server's account can change that code (`--check-tree`), and refuses when it can.
 
 5. **Single-threaded execution**: one job at a time, under a lock the self-update, bundle sync and manifest healer also take — so nothing swaps the binary or its scripts out from under a running job.
 
