@@ -35,6 +35,8 @@ type planeArtifact struct {
 	manifest []byte
 	binaryGz []byte
 	bundleGz []byte
+	// bundleBody, when set, answers for the bundle's bytes in place of them.
+	bundleBody http.HandlerFunc
 
 	// statement is the release statement the plane serves beside the
 	// manifest; noStatementKind makes it a plane that predates the kind.
@@ -100,6 +102,10 @@ func (p *planeArtifact) handler(t *testing.T) http.HandlerFunc {
 				"bytes":     len(p.bundleGz),
 			})
 		case artifactKindBundleBody:
+			if p.bundleBody != nil {
+				p.bundleBody(w, r)
+				return
+			}
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.Write(p.bundleGz)
 		default:

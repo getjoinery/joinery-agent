@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -1066,6 +1067,9 @@ func signedArtifactStream(ctx context.Context, client *http.Client, id *NodeIden
 	}, nil
 }
 
+// errOverArtifactLimit marks an artifact larger than this agent reads.
+var errOverArtifactLimit = errors.New("over this agent's limit")
+
 // cappedBody is a response body that refuses to hand back more than it agreed
 // to read. The overflow is an error rather than a silent truncation: a
 // truncated artifact would fail its sha256 and be reported as a corrupt
@@ -1079,7 +1083,7 @@ type cappedBody struct {
 
 func (c *cappedBody) Read(p []byte) (int, error) {
 	if c.remaining <= 0 {
-		return 0, fmt.Errorf("the artifact at %s is larger than this agent's %d-byte limit — abandoned unread", c.url, c.max)
+		return 0, fmt.Errorf("the artifact at %s is %w of %d bytes — abandoned unread", c.url, errOverArtifactLimit, c.max)
 	}
 	if int64(len(p)) > c.remaining {
 		p = p[:c.remaining]

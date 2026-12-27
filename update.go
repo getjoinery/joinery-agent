@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -122,6 +124,7 @@ type Updater struct {
 	runningPath string
 	ownSum      string // sha256 of the binary this process runs, once read (runningSum)
 	failedState string // the verdict the backoff holds
+	later       laterTry
 	warned      map[string]bool
 }
 
@@ -138,7 +141,6 @@ func NewUpdater(cfg *Config, runningVersion string) *Updater {
 		platform:        "linux-" + runtime.GOARCH,
 		running:         runningVersion,
 		convergeService: convergeSystemdUnit,
-		probeBinary:     probeNewBinary,
 		bakedLogKeys:    bakedReleaseLogKeys(),
 		keyDir:          agentStateDir(),
 		warned:          map[string]bool{},
@@ -152,6 +154,7 @@ func NewUpdater(cfg *Config, runningVersion string) *Updater {
 	} else {
 		log.Printf("self-update disabled: cannot determine own binary path: %v", err)
 	}
+	u.probeBinary = u.probe
 	u.releaseKeys = bakedReleaseKeys()
 	return u
 }
@@ -262,7 +265,21 @@ func (u *Updater) ownBuildPath() string { return u.installPath + ".selfbuilt" }
 // start removes as debris, where the other order left a new binary in place
 // with no trial and no way back.
 func (u *Updater) markPendingConfirmation(version string) error {
-	return os.WriteFile(u.pendingPath(), []byte(version+"\n0\n"), 0644)
+	return replaceFile(u.pendingPath(), []byte(version+"\n0\n"))
+}
+
+// recordStarts writes how many starts the version on trial has had over the
+// marker that names it, which is as long. Nothing is cut off or made first, so
+// a full disk neither stops it nor leaves the marker empty: an empty one names
+// no version, the next start removes it as debris, and a new binary that fails
+// then has no way back.
+func (u *Updater) recordStarts(version string, starts int) error {
+	f, err := os.OpenFile(u.pendingPath(), os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteAt([]byte(fmt.Sprintf("%s\n%d\n", version, starts)), 0)
+	return errors.Join(err, f.Close())
 }
 
 // runningSum is the sha256 of the binary this process runs.
@@ -342,7 +359,7 @@ func writeBuildRecords(path string, records []buildRecord) error {
 	for _, r := range records {
 		b.WriteString(r.version + "\n" + r.sum + "\n")
 	}
-	return os.WriteFile(path, []byte(b.String()), 0644)
+	return replaceFile(path, []byte(b.String()))
 }
 
 // failedHere says whether the build of version whose binary hashes to sum
@@ -534,7 +551,7 @@ func (u *Updater) CheckFailedBoot() bool {
 	if attempts == 0 {
 		// First start on trial. Record the attempt so that if this process dies
 		// before ConfirmHealthy, the next start knows to give up on it.
-		if err := os.WriteFile(u.pendingPath(), []byte(version+"\n1\n"), 0644); err != nil {
+		if err := u.recordStarts(version, 1); err != nil {
 			log.Printf("self-update: could not record boot attempt: %v", err)
 		}
 		return false
@@ -633,31 +650,72 @@ func (u *Updater) EndTrialCleanly() {
 	if !ok || version != u.running || attempts == 0 {
 		return
 	}
-	if err := os.WriteFile(u.pendingPath(), []byte(version+"\n0\n"), 0644); err != nil {
+	if err := u.recordStarts(version, 0); err != nil {
 		log.Printf("self-update: could not record a clean stop during the trial: %v", err)
 	}
 }
+
+// probeLimit is how long a new binary has to say its version; tests shorten it.
+var probeLimit = 10 * time.Second
 
 // probeNewBinary runs a verified binary with --version before it replaces the
 // running one. A binary that cannot start at all (built for the wrong machine,
 // a crash before main) would otherwise be swapped in, and the watchdog that
 // puts the old one back lives in main, which such a binary never reaches.
-func probeNewBinary(path, version string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+//
+// Three answers. A binary that does not run here while the installed one does
+// is errDoesNotStart. One that names another version is not what the manifest
+// says it is (errArtifactRefused). Anything else says that the machine was busy
+// or full and nothing about the binary: a plain error, tried again. The
+// installed binary is what tells the first from the last, because a sound
+// program that is given no thread or no memory ends by itself too, with the
+// exit code of any other failure.
+func probeNewBinary(path, version, installed string) error {
+	said, err := askVersion(path)
+	if errors.Is(err, errDoesNotStart) {
+		if _, own := askVersion(installed); own != nil {
+			return fmt.Errorf("v%s did not answer --version, and neither did the installed binary, so it is this machine: %v; %v", version, err, own)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("v%s: %w", version, err)
+	}
+	if said != "joinery-agent "+version {
+		return fmt.Errorf("%w: the binary says %q, the manifest says v%s", errArtifactRefused, said, version)
+	}
+	return nil
+}
+
+// probe is probeNewBinary beside the binary this updater keeps up to date.
+func (u *Updater) probe(path, version string) error {
+	return probeNewBinary(path, version, u.installPath)
+}
+
+// askVersion runs a binary with --version and returns what it says.
+// errDoesNotStart where it ended by itself or this system cannot run it; a
+// plain error where it had no answer in time, could not be started, or was
+// stopped by the system, which does that for want of memory.
+func askVersion(path string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), probeLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--version")
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
-		return fmt.Errorf("%w: v%s did not answer --version within 10s", errArtifactRefused, version)
+		return "", fmt.Errorf("no answer to --version within %s", probeLimit)
 	}
 	if err != nil {
-		return fmt.Errorf("%w: v%s does not start on this machine: %v", errArtifactRefused, version, err)
+		var ended *exec.ExitError
+		if errors.As(err, &ended) {
+			if how, ok := ended.Sys().(syscall.WaitStatus); ok && how.Signaled() && how.Signal() == syscall.SIGKILL {
+				return "", fmt.Errorf("stopped by the system before it answered --version: %w", err)
+			}
+		} else if !errors.Is(err, syscall.ENOEXEC) {
+			return "", fmt.Errorf("could not be started to answer --version: %w", err)
+		}
+		return "", fmt.Errorf("%w: %v", errDoesNotStart, err)
 	}
-	if got := strings.TrimSpace(string(out)); got != "joinery-agent "+version {
-		return fmt.Errorf("%w: the binary says %q, the manifest says v%s", errArtifactRefused, got, version)
-	}
-	return nil
+	return strings.TrimSpace(string(out)), nil
 }
 
 // RestoreBackupBinary is the boot fallback: called when the agent fails fatal
@@ -821,6 +879,11 @@ func (u *Updater) CheckAndApply() bool {
 		return false
 	}
 
+	if u.later.waits(releaseSum) {
+		u.setState(m.Version, updateStateFetchFailed)
+		return false
+	}
+
 	entry, ok := m.Binaries[u.platform]
 	if !ok {
 		u.setState(m.Version, updateStateNoBinary)
@@ -862,7 +925,7 @@ func (u *Updater) CheckAndApply() bool {
 			// fetch landed in the second the publisher was writing the file,
 			// and the agent filed 'context canceled' as a bad signature.)
 			u.setState(m.Version, updateStateFetchFailed)
-			u.warnOnce("fetch-"+manifestSum, "self-update: could not fetch v%s from %s: %v — will retry", m.Version, u.source.Describe(), err)
+			log.Printf("self-update: could not fetch v%s from %s: %v — %s", m.Version, u.source.Describe(), err, u.later.failed(releaseSum))
 			return false
 		}
 		u.refuse(releaseSum, updateStateVerifyFailed)
@@ -903,7 +966,7 @@ func (u *Updater) CheckAndApply() bool {
 		}
 		if err != nil {
 			u.setState(m.Version, updateStateFetchFailed)
-			log.Printf("=== Self-update === NOT installing v%s: the release-log keys this machine holds could not be recorded in %s: %v — will retry", m.Version, u.keyDir, err)
+			log.Printf("=== Self-update === NOT installing v%s: the release-log keys this machine holds could not be recorded in %s: %v — %s", m.Version, u.keyDir, err, u.later.failed(releaseSum))
 			return false
 		}
 		log.Printf("self-update: v%s is in the public log: %s index %d (release %s)", m.Version, logged.origin, logged.index, logged.version)
@@ -913,9 +976,24 @@ func (u *Updater) CheckAndApply() bool {
 	}
 
 	if err := u.install(binary, m.Version); err != nil {
-		u.refuse(releaseSum, updateStateVerifyFailed)
-		u.setState(m.Version, updateStateVerifyFailed)
-		log.Printf("=== Self-update === FAILED installing v%s: %v", m.Version, err)
+		// The binary carried the release's signature, so it is neither damaged
+		// nor altered, and only two things install() finds are a verdict on it.
+		// The rest is this machine: a full disk, too little memory, too busy.
+		state := updateStateFetchFailed
+		switch {
+		case errors.Is(err, errArtifactRefused):
+			state = updateStateVerifyFailed
+		case errors.Is(err, errDoesNotStart):
+			state = updateStateRejected
+		}
+		u.setState(m.Version, state)
+		if state == updateStateFetchFailed {
+			log.Printf("=== Self-update === could not install v%s on this machine: %v — %s", m.Version, err, u.later.failed(releaseSum))
+			return false
+		}
+		u.refuse(releaseSum, state)
+		log.Printf("=== Self-update === REFUSED v%s: %v", m.Version, err)
+		log.Printf("  Not retrying until the release changes.")
 		return false
 	}
 
@@ -1030,7 +1108,7 @@ func (u *Updater) InstallOwnBuild(binary []byte, version string) error {
 	}
 	if err := u.install(binary, version); err != nil {
 		if wasErr == nil {
-			os.WriteFile(u.ownBuildPath(), was, 0644)
+			replaceFile(u.ownBuildPath(), was)
 		} else {
 			os.Remove(u.ownBuildPath())
 		}
@@ -1145,10 +1223,62 @@ func (u *Updater) refuse(releaseSum, state string) {
 }
 
 // errArtifactRefused marks a failure that is the artifact's own fault — a wrong
-// checksum, a wrong signature, a size past the ceiling. That verdict holds until
-// the manifest changes. Everything on the way to it (opening, reading,
-// decompressing) is transport, and transport is retried.
+// checksum, a wrong signature, a size past the ceiling, another version than the
+// manifest names. That verdict holds until the manifest changes. Everything on
+// the way to it (opening, reading, decompressing) is transport, and transport is
+// retried.
 var errArtifactRefused = errors.New("artifact refused")
+
+// errDoesNotStart marks a verified binary that does not run on this machine. It
+// is the release's own and unaltered, so it is reported as a version that failed
+// here (version_rejected), never as one that failed verification.
+var errDoesNotStart = errors.New("does not start on this machine")
+
+// laterTry spaces out the tries at an artifact that keeps failing without a
+// verdict on it: a line that breaks off, a disk with no room, a folder that
+// cannot be cleared. Each try fetches the whole artifact, and no job runs while
+// it does. It counts tries and never asks why they failed, so a cause nobody
+// thought of waits like any other.
+type laterTry struct {
+	sum   string
+	tries int
+	at    time.Time
+}
+
+const laterTryAfter = 15 * time.Minute
+
+// failed counts a try at sum that came to nothing, and says when the next one
+// is. After the first it is the next check: a management node that was
+// restarting, or a publish still writing, is done by then. From the second in a
+// row on it is laterTryAfter.
+func (l *laterTry) failed(sum string) string {
+	if l.sum != sum {
+		*l = laterTry{sum: sum}
+	}
+	l.tries++
+	if l.tries == 1 {
+		return "will retry at the next check"
+	}
+	l.at = reportClock().Add(laterTryAfter)
+	return fmt.Sprintf("will retry in %s", laterTryAfter)
+}
+
+func (l *laterTry) waits(sum string) bool { return l.sum == sum && reportClock().Before(l.at) }
+
+// machineFault says whether an error is this machine's: the file system had no
+// room, was read-only, could not read. An answer that the names in a tree can
+// bring about themselves (one twice, one too long, one that is not there) is
+// not.
+func machineFault(err error) bool {
+	for _, byName := range []error{syscall.ENOENT, syscall.EEXIST, syscall.ENOTDIR, syscall.EISDIR, syscall.ENAMETOOLONG, syscall.EINVAL} {
+		if errors.Is(err, byName) {
+			return false
+		}
+	}
+	var path *fs.PathError
+	var link *os.LinkError
+	return errors.As(err, &path) || errors.As(err, &link)
+}
 
 // fetchAndVerify opens the artifact at whichever source this agent uses and
 // hands the bytes to the verification that has never moved.
@@ -1237,7 +1367,9 @@ func (u *Updater) install(binary []byte, version string) error {
 	if err != nil {
 		return fmt.Errorf("read current binary for backup: %w", err)
 	}
+	// Part of a backup is no way back, and it takes room on a disk that has none.
 	if err := os.WriteFile(u.bakPath(), current, 0755); err != nil {
+		os.Remove(u.bakPath())
 		return fmt.Errorf("write backup binary: %w", err)
 	}
 
@@ -1246,6 +1378,7 @@ func (u *Updater) install(binary []byte, version string) error {
 	// watchdog and no way back.
 	if err := u.markPendingConfirmation(version); err != nil {
 		os.Remove(u.bakPath())
+		os.Remove(u.pendingPath())
 		return fmt.Errorf("record that v%s is on trial: %w", version, err)
 	}
 

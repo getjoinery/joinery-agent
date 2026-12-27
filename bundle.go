@@ -157,6 +157,7 @@ type BundleSync struct {
 	unloggedStmtSum  string
 	lastStatementSum string
 	unloggedSince    time.Time
+	later            laterTry
 }
 
 // Bundle verdicts, reported on claim as bundle_state.
@@ -265,6 +266,9 @@ func (b *BundleSync) CheckAndApply() bool {
 	if b.unloggedHolds(offer.Sha256, b.source.Statement) {
 		return false // unlogged against this statement; retried when the statement changes
 	}
+	if b.later.waits(strings.ToLower(offer.Sha256)) {
+		return false // failed twice in a row a moment ago
+	}
 	if offer.Bytes > maxBundleArtifactBytes {
 		b.warnOnce("size-"+offer.Sha256, "support bundle: %s offers a %d-byte bundle, over this agent's %d-byte limit — not fetched",
 			id.PlaneURL, offer.Bytes, maxBundleArtifactBytes)
@@ -274,9 +278,10 @@ func (b *BundleSync) CheckAndApply() bool {
 
 	version, err := b.install(id, offer.Sha256)
 	if err != nil && errors.Is(err, errBundleRetry) {
-		// Transport, not verdict: the statement could not be fetched or the
-		// proven keys could not be kept. Nothing is known against the bytes.
-		b.warnOnce("retry-"+offer.Sha256, "support bundle: %v — will retry", err)
+		// Transport or this machine, not verdict: the bundle or its statement
+		// could not be fetched, or there was no room for it. Nothing is known
+		// against the bytes.
+		log.Printf("support bundle: %v — %s", err, b.later.failed(strings.ToLower(offer.Sha256)))
 		return false
 	}
 	if err != nil && errors.Is(err, errBundleUnlogged) {
@@ -296,6 +301,11 @@ func (b *BundleSync) CheckAndApply() bool {
 
 	b.unloggedSha, b.unloggedStmtSum = "", ""
 	b.setState(bundleStateCurrent)
+	if stamp := readBundleStamp(); stamp == nil || !strings.EqualFold(stamp.SourceSha256, offer.Sha256) {
+		// In place, but nothing on disk says which one it is, so the next
+		// check would fetch it again, and the one after that.
+		b.later.failed(strings.ToLower(offer.Sha256))
+	}
 	log.Printf("=== Support bundle === installed %s at %s — script primitives are available on this machine",
 		version, BundleRoot())
 	return true
@@ -308,7 +318,7 @@ func (b *BundleSync) install(id *NodeIdentity, wantSha string) (string, error) {
 
 	body, err := signedArtifactStream(ctx, b.source.client, id, artifactKindBundleBody, "", maxBundleArtifactBytes)
 	if err != nil {
-		return "", fmt.Errorf("fetching the bundle: %w", err)
+		return "", fmt.Errorf("%w: fetching the bundle: %w", errBundleRetry, err)
 	}
 	defer body.Close()
 	return b.installFrom(body, wantSha, b.source.Statement)
@@ -322,7 +332,7 @@ func (b *BundleSync) install(id *NodeIdentity, wantSha string) (string, error) {
 func (b *BundleSync) installFrom(body io.Reader, wantSha string, fetchStatement func() ([]byte, error)) (string, error) {
 	root := BundleRoot()
 	if err := os.MkdirAll(filepath.Dir(root), 0o755); err != nil {
-		return "", fmt.Errorf("cannot create %s: %w", filepath.Dir(root), err)
+		return "", fmt.Errorf("%w: cannot create %s: %w", errBundleRetry, filepath.Dir(root), err)
 	}
 	// One install at a time, across processes: the daemon and a hand-run
 	// joinery-agent bundle install share the staging tree, and one clearing it
@@ -337,17 +347,27 @@ func (b *BundleSync) installFrom(body io.Reader, wantSha string, fetchStatement 
 
 	// Hash what actually arrived, and compare it to what was advertised. This
 	// is a DELIVERY check, not a trust check — the signature below is the trust
-	// check — and it earns its place by turning a truncated transfer into a
-	// clear refusal instead of a confusing manifest failure. A file read from
-	// this machine advertises nothing, so there is nothing to compare.
+	// check — and it earns its place by telling a transfer that broke off from a
+	// bundle that is wrong: what arrived is hashed to its end, and asked first,
+	// however the unpacking went. A file read from this machine advertises
+	// nothing, so there is nothing to compare.
 	hasher := sha256.New()
+	delivered := io.TeeReader(body, hasher)
 	staging := root + ".new"
 	if err := removeTree(staging); err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errBundleRetry, err)
 	}
-	if err := unpackBundle(io.TeeReader(body, hasher), staging); err != nil {
+	unpackErr := unpackBundle(delivered, staging)
+	if unpackErr != nil && machineFault(unpackErr) {
 		removeTree(staging)
-		return "", err
+		return "", fmt.Errorf("%w: %w", errBundleRetry, unpackErr)
+	}
+	if _, err := io.Copy(io.Discard, delivered); err != nil {
+		removeTree(staging)
+		if errors.Is(err, errOverArtifactLimit) {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: the bundle did not arrive whole: %w", errBundleRetry, err)
 	}
 	got := hex.EncodeToString(hasher.Sum(nil))
 	if wantSha != "" && !strings.EqualFold(got, wantSha) {
@@ -357,6 +377,10 @@ func (b *BundleSync) installFrom(body io.Reader, wantSha string, fetchStatement 
 		// release's bytes under the other's hash. Held as a verdict, the
 		// machine would never fetch that bundle again.
 		return "", fmt.Errorf("%w: the bytes that arrived do not match the hash they were offered under", errBundleRetry)
+	}
+	if unpackErr != nil {
+		removeTree(staging)
+		return "", unpackErr
 	}
 	if wantSha == "" {
 		wantSha = got
@@ -385,7 +409,11 @@ func (b *BundleSync) installFrom(body io.Reader, wantSha string, fetchStatement 
 	}
 	version, signer, err := verifyBundleTree(staging, keys)
 	if err != nil {
-		err = fmt.Errorf("%w%s", err, treeRetiredNote(b.keyDir, staging))
+		if machineFault(err) {
+			err = fmt.Errorf("%w: %w", errBundleRetry, err)
+		} else {
+			err = fmt.Errorf("%w%s", err, treeRetiredNote(b.keyDir, staging))
+		}
 		removeTree(staging)
 		return "", err
 	}
@@ -404,20 +432,22 @@ func (b *BundleSync) installFrom(body io.Reader, wantSha string, fetchStatement 
 	if _, statErr := os.Stat(root); statErr == nil {
 		if err := os.Rename(root, old); err != nil {
 			removeTree(staging)
-			return "", fmt.Errorf("cannot move the previous bundle aside: %w", err)
+			return "", fmt.Errorf("%w: cannot move the previous bundle aside: %w", errBundleRetry, err)
 		}
 	}
 	if err := os.Rename(staging, root); err != nil {
 		os.Rename(old, root)
 		removeTree(staging)
-		return "", fmt.Errorf("cannot move the new bundle into place: %w", err)
+		return "", fmt.Errorf("%w: cannot move the new bundle into place: %w", errBundleRetry, err)
 	}
 	removeTree(old)
 
 	stamp, _ := json.Marshal(bundleStamp{Version: version, SourceSha256: strings.ToLower(wantSha), Release: release})
-	if err := os.WriteFile(bundleStampPath(), append(stamp, '\n'), 0o644); err != nil {
+	if err := replaceFile(bundleStampPath(), append(stamp, '\n')); err != nil {
 		// The tree is in place and usable; only the record of it failed. Say
 		// so rather than tearing down working scripts over a bookkeeping file.
+		// The earlier stamp goes: it names a tree that is no longer here.
+		os.Remove(bundleStampPath())
 		log.Printf("support bundle: installed, but the version stamp could not be written: %v", err)
 	}
 	return version, nil
@@ -427,7 +457,7 @@ func (b *BundleSync) installFrom(body io.Reader, wantSha string, fetchStatement 
 func lockBundleInstall(path string) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("%w: cannot open %s: %v", errBundleRetry, path, err)
+		return nil, fmt.Errorf("%w: cannot open %s: %w", errBundleRetry, path, err)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
@@ -704,11 +734,11 @@ func verifySignedTree(root string, keys []ed25519.PublicKey, what string, unlist
 func verifySignedDir(tree, dir string, keys []ed25519.PublicKey, what string, unlisted func(rel string) bool) ([]byte, ed25519.PublicKey, error) {
 	body, err := os.ReadFile(filepath.Join(dir, primitivesManifestName))
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s carries no %s, so nothing in it can be verified", what, primitivesManifestName)
+		return nil, nil, fmt.Errorf("%s carries no %s, so nothing in it can be verified: %w", what, primitivesManifestName, err)
 	}
 	sigRaw, err := os.ReadFile(filepath.Join(dir, primitivesSignatureName))
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s's manifest carries no signature", what)
+		return nil, nil, fmt.Errorf("%s's manifest carries no signature: %w", what, err)
 	}
 	signature, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sigRaw)))
 	if err != nil {

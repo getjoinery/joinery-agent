@@ -287,7 +287,7 @@ func TestABinaryThatDoesNotStartIsNeverSwappedIn(t *testing.T) {
 	var probed string
 	e.u.probeBinary = func(path, version string) error {
 		probed = version
-		return fmt.Errorf("%w: exec format error", errArtifactRefused)
+		return fmt.Errorf("%w: exec format error", errDoesNotStart)
 	}
 	e.writeDist(t, "0.3.1", []byte("WRONG-ARCH"), nil)
 	if e.u.CheckAndApply() {
@@ -305,30 +305,36 @@ func TestABinaryThatDoesNotStartIsNeverSwappedIn(t *testing.T) {
 	if _, err := os.Stat(e.install + ".pending"); !os.IsNotExist(err) {
 		t.Fatal("nothing is put on trial")
 	}
-	if _, state := e.u.HeartbeatInfo(); state != updateStateVerifyFailed {
-		t.Fatalf("state = %q, want the refusal reported", state)
+	if _, state := e.u.HeartbeatInfo(); state != updateStateRejected {
+		t.Fatalf("state = %q, want it reported as a version that failed here, not as one that failed verification", state)
 	}
 }
 
 func TestTheProbeRunsTheRealBinary(t *testing.T) {
-	// The probe itself, against a script standing in for a binary.
+	// The probe itself, against scripts standing in for the binaries.
 	dir := t.TempDir()
-	good := filepath.Join(dir, "good")
-	os.WriteFile(good, []byte("#!/bin/sh\necho 'joinery-agent 9.9.9'\n"), 0755)
-	if err := probeNewBinary(good, "9.9.9"); err != nil {
+	script := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		os.WriteFile(path, []byte(body), 0755)
+		return path
+	}
+	good := script("good", "#!/bin/sh\necho 'joinery-agent 9.9.9'\n")
+	installed := script("installed", "#!/bin/sh\necho 'joinery-agent 9.9.0'\n")
+	if err := probeNewBinary(good, "9.9.9", installed); err != nil {
 		t.Fatalf("a binary that answers with its version passes: %v", err)
 	}
-	if err := probeNewBinary(good, "9.9.8"); err == nil {
-		t.Fatal("a binary that names another version fails")
+	if err := probeNewBinary(good, "9.9.8", installed); !errors.Is(err, errArtifactRefused) {
+		t.Fatalf("a binary that names another version is not what the manifest says: %v", err)
 	}
-	bad := filepath.Join(dir, "bad")
-	os.WriteFile(bad, []byte("#!/bin/sh\nexit 2\n"), 0755)
-	if err := probeNewBinary(bad, "9.9.9"); err == nil || !errors.Is(err, errArtifactRefused) {
-		t.Fatalf("a binary that dies fails as refused: %v", err)
-	}
-	garbage := filepath.Join(dir, "garbage")
-	os.WriteFile(garbage, []byte("\x7fELF-not-really"), 0755)
-	if err := probeNewBinary(garbage, "9.9.9"); err == nil {
-		t.Fatal("bytes that cannot run fail")
+	for name, body := range map[string]string{"dies": "#!/bin/sh\nexit 2\n", "garbage": "\x7fELF-not-really"} {
+		bad := script(name, body)
+		if err := probeNewBinary(bad, "9.9.9", installed); !errors.Is(err, errDoesNotStart) {
+			t.Fatalf("%s: does not start here, while the installed one does: %v", name, err)
+		}
+		// Go gives up with exit code 2 where it is given no thread or no
+		// memory, so a machine that is out of them fails every binary.
+		if err := probeNewBinary(bad, "9.9.9", script("ill", "#!/bin/sh\nexit 2\n")); err == nil || errors.Is(err, errDoesNotStart) || errors.Is(err, errArtifactRefused) {
+			t.Fatalf("%s: where the installed binary does not run either it is the machine, tried again: %v", name, err)
+		}
 	}
 }
