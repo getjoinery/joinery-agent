@@ -1,12 +1,12 @@
 module joinery-agent
 
-go 1.26
+go 1.26.0
 
-toolchain go1.27.2
+toolchain go1.27.5
 
 require (
-	github.com/lib/pq v1.10.9
-	golang.org/x/crypto v0.31.0
+	github.com/lib/pq v1.12.3
+	golang.org/x/crypto v0.62.0
 )
 
-require golang.org/x/sys v0.28.0
+require golang.org/x/sys v0.51.0
