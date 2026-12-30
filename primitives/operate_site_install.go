@@ -81,7 +81,7 @@ func init() {
 const siteInstallScript = "maintenance_scripts/install_tools/install.sh"
 
 var (
-	// install.sh's own site-name rule.
+	// Any name a site may have had: wider than what install.sh takes for a new one.
 	siteInstallName    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,49}$`)
 	siteInstallDomain  = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 	siteInstallRelease = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}$`)

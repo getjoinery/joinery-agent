@@ -22,8 +22,10 @@ import (
 // starts outlives the unit, and the agent itself starts no container (it
 // only copies into one, podman cp). 1.5 changed no rule: site_code_refusal is
 // a question the host's tools ask, and the agent asks its own
-// (primitives/script.go, siteTreeRefusal).
-const siteEngineRule = "1.5"
+// (primitives/script.go, siteTreeRefusal). 1.6 changed no rule: the helper
+// keeps a script's locks from the engine it calls, and a program the agent
+// starts gets no open file of the agent's but the ones it is handed.
+const siteEngineRule = "1.6"
 
 var (
 	siteEngineCurrent = "/usr/local/lib/joinery-site-engine/current"
