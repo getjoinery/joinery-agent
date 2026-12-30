@@ -58,10 +58,15 @@ func init() {
 		// for two architectures when its source moved, builds the relay
 		// sealer, tars a 47 MB core archive and every theme and plugin, and
 		// signs each manifest. Observed runs are a minute or two; the agent
-		// rebuild is the part that can be ten. The plane's claim budget
-		// (ManagementJob::PRIMITIVE_CLAIM_BUDGETS) stays above this, and
-		// primitive_transport_parity_test fails the build if it does not.
-		Timeout: 20 * time.Minute,
+		// rebuild can be ten. The long part is the site container engine
+		// (Podman and two Rust programs), built only when its pins changed:
+		// 13 minutes for the whole publish with two processors, and over the
+		// 20 this limit was on a publishing box with one (2026-12-30). Killed
+		// part way it starts from nothing, so the limit is far above any build.
+		// The plane's claim budget (ManagementJob::PRIMITIVE_CLAIM_BUDGETS)
+		// stays above this, and primitive_transport_parity_test fails the
+		// build if it does not.
+		Timeout: 2 * time.Hour,
 	})
 }
 
