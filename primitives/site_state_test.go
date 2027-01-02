@@ -71,7 +71,7 @@ func TestAQuietSiteRunsOnlyWhatItsReasonAllows(t *testing.T) {
 		{"quiet copy", "data_root_enrol", true},
 		{"quiet copy", "data_root_recipient", true},
 		{"quiet switchover", "data_root_enrol", true},
-		{"quiet copy", "data_root_encrypt", false},
+		{"quiet copy", "data_root_decrypt", false},
 		// Anything else in the file is quiet, the strict way.
 		{"garbage", "backup_run", true},
 		{"garbage", "run_installer", false},

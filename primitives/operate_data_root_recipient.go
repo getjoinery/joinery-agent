@@ -22,7 +22,7 @@ var recoveryPublicKeyPattern = regexp.MustCompile(`^[A-Za-z0-9+/]{811}[A-Za-z0-9
 // another key, the next tick seals the break-glass copy again to this one.
 //
 // HOSTILE-CALLER REVIEW (rule 5). A compromised management node could name a
-// key it holds before an encryption, so that the break-glass copy opens for
+// key it holds, so that the break-glass copy sealed from then on opens for
 // it. It already holds the escrow secret of every machine it manages, which
 // opens the volume outright; this widens nothing. Accepted.
 //

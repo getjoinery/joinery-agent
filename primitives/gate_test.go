@@ -361,13 +361,9 @@ var pinnedVocabulary = map[string]Class{
 	// stays until that is approved (the host has no page to move from).
 	"move_to_plane":       ClassOperate,
 	"data_root_enrol":     ClassOperate,
-	"data_root_encrypt":   ClassOperate,
 	"data_root_decrypt":   ClassOperate,
 	"data_root_recipient": ClassOperate,
 	"data_root_rekey":     ClassOperate,
-	// The provider's own disk encryption under the machine, as its management
-	// node knows it (B114): one recorded fact, enabled or disabled.
-	"data_root_provider_layer": ClassOperate,
 
 	"provision_certificate": ClassOperate,
 
