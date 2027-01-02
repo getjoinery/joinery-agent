@@ -137,20 +137,19 @@ func describeRestoreProject(ctx context.Context, env *ExecEnv, params Params) (A
 	}
 
 	// No skip flags in this vocabulary, deliberately (see the primitive's own
-	// header) — a project restore replaces the tree and the database, and the
-	// statement says so without qualification.
-	what := "this machine's site files and its database"
-
+	// header) — a project restore replaces the site's uploaded files and its
+	// database, and the statement says so without qualification.
 	facts := []ApprovalFact{
 		{Label: "Project", Value: params.String("project_name")},
-		{Label: "What is replaced", Value: what},
+		{Label: "What is replaced", Value: "this site's database, and every uploaded file the archive also holds"},
+		{Label: "What stays", Value: keptCode},
 	}
 	facts = append(facts, restoreFileFacts(env, profile, filepath.Base(path), path)...)
 
 	return ApprovalStatement{
 		Primitive: "restore_project",
-		Summary: "This will replace " + what + " with an old copy. Files the archive does not " +
-			"carry are removed, and anything written since that copy was taken is gone.",
+		Summary: "This will replace this site's database with an old copy, and write that copy's uploaded files " +
+			"over the ones here. Anything written to the database since that copy was taken is gone.",
 		Facts: facts,
 	}, nil
 }
@@ -170,7 +169,7 @@ func describeRestoreChain(ctx context.Context, env *ExecEnv, params Params) (App
 	// refuse the moment they approved it. The key may be missing for a chain
 	// this machine did not make: then the approval opens it (keyBox).
 	manifest := filepath.Join(work, chainManifestFile)
-	if err := requireStagedManifest(env, work); err != nil {
+	if _, err := requireStagedManifest(env, work); err != nil {
 		return ApprovalStatement{}, err
 	}
 	keyBox, err := chainKeyBox(ctx, env, chainID, work)
@@ -195,6 +194,7 @@ func describeRestoreChain(ctx context.Context, env *ExecEnv, params Params) (App
 	facts := []ApprovalFact{
 		{Label: "Chain", Value: chainID},
 		{Label: "What is replaced", Value: chainReplaces(params)},
+		{Label: "What stays", Value: keptCode},
 		{Label: "Project", Value: project + " (the site at /var/www/html/" + project + ")"},
 	}
 	if !params.Bool("skip_database") {
@@ -264,9 +264,18 @@ func describeRestoreChain(ctx context.Context, env *ExecEnv, params Params) (App
 	}, nil
 }
 
+// What a restore takes out of a backup, and what it leaves as it is: the
+// scripts bring back a site's data and not its code (restore_chain.sh,
+// restore_project.sh), and no primitive passes the flag that says otherwise.
+const (
+	restoredFiles = "this site's uploaded files"
+	keptCode      = "this site's own code and its config. A plugin or theme in the backup that was changed " +
+		"or made for this site is kept, and waits on the Plugins and Themes pages for the owner to put it back"
+)
+
 func chainReplaces(params Params) string {
 	if params.Bool("skip_database") {
-		return "this machine's site files (the database is left alone)"
+		return restoredFiles + " (the database is left alone)"
 	}
-	return "this machine's site files and its database"
+	return restoredFiles + " and its database"
 }

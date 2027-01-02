@@ -32,15 +32,22 @@ import (
 // artifact is one this machine made belongs immediately before that, not only at
 // the moment it arrived.
 //
+// WHAT IT DOES NOT ANSWER. The web user makes the site's own backups, so this
+// directory is the web user's, and somebody who broke into the site can write an
+// archive and its entry here both. The ledger holds against the management node,
+// not against them. What holds against them is what a restore takes out of an
+// archive: the site's data, and no code that root runs (restore_chain.sh,
+// restore_project.sh).
+//
 // WHERE IT IS, and why the address is derived rather than compiled in.
 // config/backup-ledger under this machine's own site root — beside
 // config/backup_site_key, the other artifact that identifies one machine as the
 // maker of its own backups. config/ is a named volume on a container node, so
 // the ledger survives a container rebuild; a path under /var/lib would not, and
 // a ledger that vanishes on a routine operation would leave the recovery path
-// broken for as long as the current chain is old. restore_project.sh drops this
-// directory from a staged archive for the matching reason: the first restore
-// must not overwrite the record that vouches for the second.
+// broken for as long as the current chain is old. No restore takes config/ out
+// of a backup for the matching reason: the first restore must not overwrite the
+// record that vouches for the second.
 //
 // Derived from ExecEnv.SiteRoot rather than read from anywhere. There is no
 // setting, no flag and no wire value that moves it — a ledger path something
@@ -211,24 +218,31 @@ func ledgerOwner(path string) (uint32, bool) {
 // tens of seconds, spent once, immediately before an operation whose contract is
 // to destroy what is already there. That is the right trade and it is not close.
 func verifyLedgered(env *ExecEnv, profile BackupProfile, relname, path string) error {
+	_, err := ledgeredSum(env, profile, relname, path)
+	return err
+}
+
+// ledgeredSum is verifyLedgered, returning the sha256 the file was matched by:
+// restore_chain.sh is handed it, so that what it reads is what was checked here.
+func ledgeredSum(env *ExecEnv, profile BackupProfile, relname, path string) (string, error) {
 	entries, present, err := readLedger(env, profile)
 	if untrusted, ok := err.(*untrustedLedgerError); ok {
 		owner := ""
 		if uid, found := ledgerOwner(untrusted.path); found {
 			owner = fmt.Sprintf(" (owned by uid %d)", uid)
 		}
-		return refusedf("this node will not restore from %q: its upload ledger %s%s. "+
+		return "", refusedf("this node will not restore from %q: its upload ledger %s%s. "+
 			"A record anything on this machine could have written is not evidence that an archive "+
 			"is one this machine made. Fix the permissions (fix_permissions.sh pins this directory "+
 			"to 0700) and dispatch the restore again",
 			relname, untrusted.Error(), owner)
 	}
 	if err != nil {
-		return refusedf("this node's upload ledger (%s) could not be read, so it cannot confirm "+
+		return "", refusedf("this node's upload ledger (%s) could not be read, so it cannot confirm "+
 			"%q is an archive it made: %v", ledgerPath(env, profile), relname, err)
 	}
 	if !present {
-		return refusedf("this node has no upload ledger at %s, so it cannot confirm %q is an archive "+
+		return "", refusedf("this node has no upload ledger at %s, so it cannot confirm %q is an archive "+
 			"it made. A restore loads bytes as root over live data; it will not do that on the "+
 			"strength of a filename alone. The ledger starts on this node's next backup run",
 			ledgerPath(env, profile), relname)
@@ -241,21 +255,21 @@ func verifyLedgered(env *ExecEnv, profile BackupProfile, relname, path string) e
 		// since it existed, so anything older is unrecognised. Naming that
 		// first stops a routine case reading as an attack. The refusal is the
 		// same either way, because this node genuinely cannot tell them apart.
-		return refusedf("this node has no record of uploading %q. Either it predates this node's "+
+		return "", refusedf("this node has no record of uploading %q. Either it predates this node's "+
 			"upload ledger, or it is not the archive it is being offered as — and this node cannot "+
 			"tell those apart, so it will not restore from it", relname)
 	}
 
 	sum, err := hashFile(path)
 	if err != nil {
-		return refusedf("could not read %q to check it against this node's upload ledger: %v", relname, err)
+		return "", refusedf("could not read %q to check it against this node's upload ledger: %v", relname, err)
 	}
 	if _, ok := entry.matches(sum); !ok {
-		return refusedf("the file called %q is not one this node uploaded under that name "+
+		return "", refusedf("the file called %q is not one this node uploaded under that name "+
 			"(recorded %s…, on disk %s…) — a restore from it is refused",
 			relname, short(entry.SHA256), short(sum))
 	}
-	return nil
+	return sum, nil
 }
 
 // ledgerMatchFor returns the recorded version that the file at path actually IS,

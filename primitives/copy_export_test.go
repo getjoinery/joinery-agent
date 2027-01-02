@@ -672,7 +672,7 @@ func TestAManifestNotInTheSignedListIsNotStaged(t *testing.T) {
 	// And copy_restore refuses a staged manifest the vouch does not list.
 	work := chainWorkspace(context.Background(), f.tEnv, exportChainID)
 	mustWrite(t, filepath.Join(work, chainManifestFile), "{\"chain_id\":\""+exportChainID+"\"}", 0o600)
-	if err := requireVouched(f.tEnv, exportChainID, filepath.Join(work, chainManifestFile)); !Refused(err) ||
+	if _, err := requireVouched(f.tEnv, exportChainID, filepath.Join(work, chainManifestFile)); !Refused(err) ||
 		!strings.Contains(err.Error(), "not one the source vouched for") {
 		t.Errorf("an unvouched manifest passed: %v", err)
 	}

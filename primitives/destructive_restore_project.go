@@ -11,8 +11,8 @@ import (
 //
 // The most destructive thing in the vocabulary, and by some distance. It is not
 // only that it drops a schema the way restore_database does; the file half
-// EXTRACTS OVER a live tree, and restore_project.sh's own header describes
-// replacing the site's files from the archive. An archive aimed at the wrong
+// replaces the live site's uploaded files with the archive's. The site's code
+// stays as it is (restore_project.sh, --with-code). An archive aimed at the wrong
 // project name is a site overwritten with another site. Which is why the plane
 // gets a name it cannot turn into a path, and why the class is destructive: it
 // is refused at the compiled ceiling and stays refused until a node-verified

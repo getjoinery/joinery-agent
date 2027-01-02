@@ -99,6 +99,7 @@ func TestACopyRestoreRunsTheChainRestoreWithTheSourcesKeyAndNoCertificate(t *tes
 		restoreFixtureProject,
 		"--artifacts", work,
 		"--key-file", chainKeyPath(env, copyChainID),
+		"--manifest-sha256", stagedSum(t, work),
 		"--force",
 		"--adopt-secret-key",
 		"--skip-ssl",

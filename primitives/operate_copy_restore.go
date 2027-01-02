@@ -101,7 +101,8 @@ func copyRestoreArgs(ctx context.Context, env *ExecEnv, params Params) ([]string
 		"a copy's chain is downloaded under its source's name, and its data key opened from the source's sealed export"); err != nil {
 		return nil, err
 	}
-	if err := requireVouched(env, chainID, filepath.Join(work, chainManifestFile)); err != nil {
+	manifestSum, err := requireVouched(env, chainID, filepath.Join(work, chainManifestFile))
+	if err != nil {
 		return nil, err
 	}
 	project, err := restoreChainProject(env, params)
@@ -113,6 +114,8 @@ func copyRestoreArgs(ctx context.Context, env *ExecEnv, params Params) ([]string
 		project,
 		"--artifacts", work,
 		"--key-file", chainKeyPath(env, chainID),
+		// The manifest as it was vouched for, as restore_chain hands it on.
+		"--manifest-sha256", manifestSum,
 		"--force",
 		"--adopt-secret-key",
 		"--skip-ssl",
@@ -124,22 +127,22 @@ func copyRestoreArgs(ctx context.Context, env *ExecEnv, params Params) ([]string
 }
 
 // requireVouched refuses unless the staged manifest is one the source vouched
-// for under this chain id. A record anything but root could have written
+// for under this chain id, and returns its sha256. A record anything but root could have written
 // vouches for nothing (copy_state.go).
-func requireVouched(env *ExecEnv, chainID, manifest string) error {
+func requireVouched(env *ExecEnv, chainID, manifest string) (string, error) {
 	vouched, err := vouchedManifests(env, chainID)
 	if err != nil {
-		return refusedf("chain %s is not applied: %v", chainID, err)
+		return "", refusedf("chain %s is not applied: %v", chainID, err)
 	}
 	sum, err := hashFile(manifest)
 	if err != nil {
-		return refusedf("could not read the staged manifest of chain %s to check it: %v", chainID, err)
+		return "", refusedf("could not read the staged manifest of chain %s to check it: %v", chainID, err)
 	}
 	for _, v := range vouched {
 		if v == sum {
-			return nil
+			return sum, nil
 		}
 	}
-	return refusedf("the staged manifest of chain %s (%s…) is not one the source vouched for; "+
+	return "", refusedf("the staged manifest of chain %s (%s…) is not one the source vouched for; "+
 		"this copy applies only runs its source listed for it", chainID, short(sum))
 }

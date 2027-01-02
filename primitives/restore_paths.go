@@ -137,16 +137,16 @@ func resolveBackupFile(ctx context.Context, env *ExecEnv, params Params, suffixe
 
 // requireStagedChain refuses unless a chain workspace holds the two things
 // staging leaves behind, and unless its manifest is one this machine recorded
-// uploading.
+// uploading. It returns that manifest's sha256.
 //
 // Split out of restoreChainArgs so the approval statement can make exactly the
 // same checks before the operator is shown anything. An approval screen for a
 // restore that would refuse the instant it was approved is worse than no screen:
 // it spends the one moment of the operator's attention this design gets.
-func requireStagedChain(ctx context.Context, env *ExecEnv, chainID, work string) error {
+func requireStagedChain(ctx context.Context, env *ExecEnv, chainID, work string) (string, error) {
 	haveKey := haveChainKey(env, chainID) || workspaceHasKey(ctx, env, chainID)
 	if err := requireChainFiles(work, haveKey, stageChainDoes); err != nil {
-		return err
+		return "", err
 	}
 	return requireLedgeredManifest(env, work)
 }
@@ -158,18 +158,18 @@ const stageChainDoes = "the stage_chain primitive downloads what the chain manif
 // requireStagedManifest is requireStagedChain before the approval: the key
 // may be missing, for a chain this machine did not make, whose key the
 // approval opens (restore_key_box.go).
-func requireStagedManifest(env *ExecEnv, work string) error {
+func requireStagedManifest(env *ExecEnv, work string) (string, error) {
 	manifest := filepath.Join(work, chainManifestFile)
 	if info, err := os.Stat(manifest); err != nil || !info.Mode().IsRegular() {
-		return refusedf("this node has no downloaded chain at %s: %s is missing. "+
+		return "", refusedf("this node has no downloaded chain at %s: %s is missing. "+
 			"Stage the chain first (%s)", work, chainManifestFile, stageChainDoes)
 	}
 	return requireLedgeredManifest(env, work)
 }
 
 // requireLedgeredManifest refuses unless the staged manifest is one this
-// machine's ledger records.
-func requireLedgeredManifest(env *ExecEnv, work string) error {
+// machine's ledger records, and returns its sha256.
+func requireLedgeredManifest(env *ExecEnv, work string) (string, error) {
 	manifest := filepath.Join(work, chainManifestFile)
 
 	// The manifest against the ledger, under whichever shelf this machine
@@ -195,18 +195,18 @@ func requireLedgeredManifest(env *ExecEnv, work string) error {
 	// actually heard of this chain.
 	var noRecord error
 	for _, profile := range []BackupProfile{ProfileManager, ProfileSite} {
-		err := verifyLedgered(env, profile, relname, manifest)
+		sum, err := ledgeredSum(env, profile, relname, manifest)
 		if err == nil {
-			return nil
+			return sum, nil
 		}
 		if _, known := ledgerFact(env, profile, relname); known {
-			return err
+			return "", err
 		}
 		if noRecord == nil {
 			noRecord = err
 		}
 	}
-	return noRecord
+	return "", noRecord
 }
 
 // requireChainFiles refuses unless a chain workspace holds its manifest and

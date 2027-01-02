@@ -8,7 +8,8 @@ import (
 
 // restore_chain: restore this node from an incremental backup chain — the full,
 // then every incremental up to a chosen run, applied in order, then that run's
-// database dump.
+// database dump. What comes back is the site's data, not its code
+// (restore_chain.sh says which folders).
 //
 // Chains are what the fleet actually produces, so this is the restore that
 // matters most; it is also the one whose SSH shape was largest. The plane
@@ -110,7 +111,8 @@ func restoreChainArgs(ctx context.Context, env *ExecEnv, params Params) ([]strin
 	// names what is missing instead of arriving as restore_chain.sh's
 	// "--key-file is required" — which is true, and tells an operator nothing
 	// about why.
-	if err := requireStagedChain(ctx, env, chainID, work); err != nil {
+	manifestSum, err := requireStagedChain(ctx, env, chainID, work)
+	if err != nil {
 		return nil, err
 	}
 	key, err := restoreKeyFile(ctx, env, chainID)
@@ -130,6 +132,9 @@ func restoreChainArgs(ctx context.Context, env *ExecEnv, params Params) ([]strin
 		project,
 		"--artifacts", work,
 		"--key-file", key,
+		// The manifest as it was checked above: the workspace is not root's
+		// alone, and the script refuses one that is another by now.
+		"--manifest-sha256", manifestSum,
 		// Same reason as restore_project: there is no terminal to confirm at.
 		// Compiled in rather than offered, because unlike restore_project this
 		// script's prompt is not the plane's decision to make — a chain restore

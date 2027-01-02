@@ -42,6 +42,8 @@ func TestARestoreChainJobComposesTheEnginesArgv(t *testing.T) {
 		// Root's own copy: the workspace's key, taken out of the web user's
 		// folder before the restore reads it (chainkey.go).
 		"--key-file", adoptedKeyPath(env, "chain-20260807_231507"),
+		// The manifest this machine's ledger was matched against.
+		"--manifest-sha256", stagedSum(t, work),
 		"--force",
 	}
 	if strings.Join(argv, "\x00") != strings.Join(want, "\x00") {
@@ -197,6 +199,13 @@ func TestAChainRestoreNamesItsProjectAndDatabaseOnTheApprovalScreen(t *testing.T
 	}
 	if !strings.Contains(gate.asked[0].Summary, restoreFixtureProject) {
 		t.Errorf("the summary does not say whose site this is: %q", gate.asked[0].Summary)
+	}
+	// Data comes back and code does not, and the screen says both.
+	if labels["What is replaced"] != "this site's uploaded files and its database" {
+		t.Errorf("what is replaced reads %q", labels["What is replaced"])
+	}
+	if !strings.Contains(labels["What stays"], "this site's own code") || !strings.Contains(labels["What stays"], "Plugins and Themes pages") {
+		t.Errorf("what stays reads %q", labels["What stays"])
 	}
 }
 

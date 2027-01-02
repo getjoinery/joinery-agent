@@ -629,7 +629,7 @@ func TestABackupDuringTheApprovalWindowDoesNotRefuseTheRestore(t *testing.T) {
 	rewriteLedgerEntry(t, env, ProfileManager, chainID+"/"+chainManifestFile,
 		hex.EncodeToString(grown[:]), staged)
 
-	if err := requireStagedChain(context.Background(), env, chainID, filepath.Join(env.SiteRoot, work)); err != nil {
+	if _, err := requireStagedChain(context.Background(), env, chainID, filepath.Join(env.SiteRoot, work)); err != nil {
 		t.Fatalf("a chain staged before the chain grew must still restore: %v", err)
 	}
 
@@ -649,7 +649,7 @@ func TestABackupDuringTheApprovalWindowDoesNotRefuseTheRestore(t *testing.T) {
 	if err := os.WriteFile(manifest, []byte("a manifest this machine never wrote"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err = requireStagedChain(context.Background(), env, chainID, filepath.Join(env.SiteRoot, work))
+	_, err = requireStagedChain(context.Background(), env, chainID, filepath.Join(env.SiteRoot, work))
 	if !Refused(err) || !strings.Contains(err.Error(), "not one this node uploaded") {
 		t.Fatalf("an unrecorded manifest must still be refused, got %v", err)
 	}
