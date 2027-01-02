@@ -17,7 +17,7 @@ func answerer(t *testing.T, body string) (argsFile string) {
 	dir := t.TempDir()
 	argsFile = filepath.Join(dir, "args")
 	path := filepath.Join(dir, "converger")
-	script := "case \"$1\" in --check-tree) ;; esac\necho \"$@\" > '" + argsFile + "'\n" + body + "\n"
+	script := "case \"$1\" in --check-tree) ;; --check-package=*) ;; esac\necho \"$@\" >> '" + argsFile + "'\n" + body + "\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -79,5 +79,64 @@ func TestAConvergerFromBeforeTheQuestionIsNotAsked(t *testing.T) {
 	}
 	if _, err := os.Stat(ran); err == nil {
 		t.Fatal("an old converger would take the question for a site's name: it must not be run")
+	}
+}
+
+// A plugin's own script run as root is asked about a second time: is the plugin
+// the copy the site's release holds (pluginCopyRefusal)?
+
+const pluginScript = "public_html/plugins/tools/includes/do.sh"
+
+func pluginSite(t *testing.T, asSiteUser bool) (*relSite, Primitive) {
+	t.Helper()
+	s, p := signedCopySite(t, false)
+	s.write(pluginScript, "echo plugin-bytes\n")
+	signManifest(t, s.root, "public_html/plugins/tools", s.priv, pluginScript)
+	p.Script = &ScriptSpec{Interpreter: "/bin/sh", ScriptPath: pluginScript, AsSiteUser: asSiteUser}
+	return s, p
+}
+
+func TestAPluginsRootScriptAsksForTheReleasesCopy(t *testing.T) {
+	s, p := pluginSite(t, false)
+	args := answerer(t, "case \"$1\" in --check-package=*) echo 'tools: another copy'; exit 1 ;; esac")
+	_, err := runIt(t, s, p)
+	if err == nil || !Refused(err) || !strings.Contains(err.Error(), "tools: another copy") || strings.Contains(err.Error(), "could write") {
+		t.Fatalf("a plugin that is another copy must be refused in its own words; got %v", err)
+	}
+	asked, _ := os.ReadFile(args)
+	site := " " + filepath.Base(s.root) + " " + s.root
+	if want := "--check-tree" + site + "\n--check-package=tools" + site; strings.TrimSpace(string(asked)) != want {
+		t.Fatalf("asked %q, want %q", asked, want)
+	}
+	answerer(t, "exit 0")
+	if _, err := runIt(t, s, p); err != nil {
+		t.Fatalf("the release's own copy must run: %v", err)
+	}
+}
+
+func TestOnlyRootIsAskedAboutAPluginsCopy(t *testing.T) {
+	s, p := pluginSite(t, true)
+	args := answerer(t, "exit 1")
+	if _, err := runIt(t, s, p); err != nil {
+		t.Fatalf("a script of the site's web user must run: %v", err)
+	}
+	if _, err := os.Stat(args); err == nil {
+		t.Fatal("nothing should have been asked")
+	}
+}
+
+func TestAConvergerThatKnowsOnlyTheTreeQuestionIsAskedOnlyThat(t *testing.T) {
+	s, p := pluginSite(t, false)
+	dir := t.TempDir()
+	path, args := filepath.Join(dir, "converger"), filepath.Join(dir, "args")
+	if err := os.WriteFile(path, []byte("case \"$1\" in --check-tree) echo \"$1\" >> '"+args+"' ;; *) exit 1 ;; esac\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(SetTreeAnswererForTests(path))
+	if _, err := runIt(t, s, p); err != nil {
+		t.Fatalf("an earlier converger must not stop a publish: %v", err)
+	}
+	if asked, _ := os.ReadFile(args); strings.TrimSpace(string(asked)) != "--check-tree" {
+		t.Fatalf("asked %q", asked)
 	}
 }

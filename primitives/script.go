@@ -297,6 +297,11 @@ func runScriptPrimitive(ctx context.Context, env *ExecEnv, p Primitive, params P
 		if why := siteTreeRefusal(ctx, root); why != "" {
 			return nil, refusedf("primitive %q refused: %s. Root runs nothing of this site until a person has settled it (docs/deploy_and_upgrade.md, 'A site whose code the web server could write')", p.Name, why)
 		}
+		if plugin := rootScriptPlugin(p.Script); plugin != "" {
+			if why := pluginCopyRefusal(ctx, root, plugin); why != "" {
+				return nil, refusedf("primitive %q refused: %s. Root runs a file of a plugin only out of the copy this site's own release holds: upgrade the site, which puts that copy back (a local fork first needs Updates from Joinery turned on)", p.Name, why)
+			}
+		}
 	}
 
 	argv, err := resolveArgv(ctx, env, p, params)
@@ -501,16 +506,42 @@ func SetTreeAnswererForTests(path string) func() {
 // "" as well where there is no converger, or one from before it could be asked:
 // the site's next tick brings it up to its release.
 func siteTreeRefusal(ctx context.Context, root string) string {
+	return askConverger(ctx, root, "--check-tree)", "--check-tree")
+}
+
+// pluginCopyRefusal is why root may not start a file of this plugin, or "" when
+// it may: only out of the copy the site's own release holds. verifyScript is
+// not that question. An earlier copy carries its own signed manifest, and with
+// it whatever was wrong in it.
+func pluginCopyRefusal(ctx context.Context, root, plugin string) string {
+	return askConverger(ctx, root, "--check-package=", "--check-package="+plugin)
+}
+
+// rootScriptPlugin is the plugin whose own file this script is; "" for a core
+// script.
+func rootScriptPlugin(spec *ScriptSpec) string {
+	rest, inPlugin := strings.CutPrefix(spec.ScriptPath, "public_html/plugins/")
+	if !inPlugin {
+		return ""
+	}
+	name, _, _ := strings.Cut(rest, "/")
+	return name
+}
+
+// askConverger puts one question about the site at root to the host converger:
+// "" for yes, else its words. known is the text a converger that can be asked
+// carries; to one without it the question would be a site's name.
+func askConverger(ctx context.Context, root, known, question string) string {
 	if treeAnswerer == "" || (treeAnswerer == hostConverger && os.Geteuid() != 0) {
 		return ""
 	}
 	program, err := os.ReadFile(treeAnswerer)
-	if err != nil || !bytes.Contains(program, []byte("--check-tree)")) {
+	if err != nil || !bytes.Contains(program, []byte(known)) {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	said, err := exec.CommandContext(ctx, "/bin/bash", treeAnswerer, "--check-tree", filepath.Base(root), root).CombinedOutput()
+	said, err := exec.CommandContext(ctx, "/bin/bash", treeAnswerer, question, filepath.Base(root), root).CombinedOutput()
 	if err == nil {
 		return ""
 	}
